@@ -5,9 +5,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- More changes and improvements by [SL-x-TnT](https://github.com/SL-x-TnT)
-- Interfaces to support proper DI
-- Register types to be parsed with DI
+
+## [4.0.0] - 2026-11-15
+### Breaking Changes
+- **Removed implicit `AppDomain` assembly scanning**: `Unreal.Core` (`NetFieldParser` / `NetFieldTypeRegistry`) no longer scans `AppDomain.CurrentDomain.GetAssemblies()` at startup. Direct `Unreal.Core` consumers must explicitly register export/property types via `AddType<T>()`, `AddTypes(...)`, `AddTypesFromAssembly(...)`, `AddTypesFromAssemblies(...)`, `AddTypesFromAssemblyContaining<T>()`, or `NetFieldTypeRegistry.FromAssemblies(...)`. (`AddFortniteReplayReader()` and standalone `new ReplayReader()` register `Unreal.Core` and `FortniteReplayReader` types automatically.)
+- **Service abstractions & sealed types**:
+  - `OozSharp`: `Kraken` now implements `IKrakenDecompressor`; `DecoderException` is `sealed`; internal decoder types are `internal`; `KrakenHeader` and `KrakenQuantumHeader` are `readonly record struct`s with `init` properties.
+  - `Unreal.Encryption`: replaced the static `Oodle` class with injectable `IOodleDecompressor` (`OodleDecompressor`) and `IReplayDecryptor` (`AesReplayDecryptor`) services.
+  - `Unreal.Core`: `ReplayReader<T>` now accepts DI abstractions (`INetGuidCache`, `INetFieldParser`, `IOptions<ReplayReaderOptions>`) and overrides `ReadReplayHeader` / `ReadEvent` as `protected`; `IEvent.Info` is get-only; `IResolvable.Resolve(INetGuidCache)` accepts `INetGuidCache`; `ItemDefinition.SetName` replaced with `{ get; set; }` property `Name`; internal helpers (`CompiledLinqCache`, `KeyList`, etc.) are `internal sealed`.
+  - `FortniteReplayReader`: `ReplayReader` is now `sealed` and implements `IFortniteReplayReader` and `IReplayReader<FortniteReplay>`; `FortniteReplayBuilder` is `internal sealed` behind `IFortniteReplayBuilder`. (Standalone `new ReplayReader()` and `new ReplayReader(ILogger?, ParseMode)` remain supported.)
+- **Immutability & read-only public APIs**:
+  - Leaf `NetFieldExports`, events, and exception classes are now `sealed`.
+  - Metadata and domain output types (including `ReplayHeader`, `ReplayInfo`, `CheckpointInfo`, `EventInfo`, `PlaybackPacket`, `NetworkReplayVersion`, `FRepMovement`, `FFastArraySerializerHeader`, `BattleBus`, `SafeZone`, `RebootVan`, `PlayerMovement`, `Stats`, `TeamStats`, and `PlayerElimination`) use `record` / `readonly record struct` and `{ get; init; }` properties.
+  - Public collection properties now expose `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, or `IReadOnlySet<T>`.
+
+### Added
+- **Dependency Injection & Options** across all libraries via `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Options`:
+  - `AddOozSharp()`, `AddUnrealEncryption()`, `AddUnrealCore()`, and `AddFortniteReplayReader()`.
+  - Interfaces: `IKrakenDecompressor`, `IOodleDecompressor`, `IReplayDecryptor`, `IReplayReader<out TReplay>`, `INetGuidCache`, `INetFieldParser`, `INetFieldTypeRegistry`, `IFortniteReplayReader`, `IFortniteReplayBuilder`, and `ClassNetCachePropertyMetadata`.
+  - Explicit type registration and filtering extensions on `IServiceCollection` and `NetFieldRegistryOptions`: `AddType<T>()`, `AddType(Type)`, `AddTypes(...)`, `AddTypesFromAssembly(...)`, `AddTypesFromAssemblies(...)`, `AddTypesFromAssemblyContaining<T>()`, `IgnoreExportGroup<T>()`, `IgnoreExportGroups(...)`, and `ReplayReaderOptions`.
+- **Async & memory parsing support**: `ReadReplayAsync(string, CancellationToken)`, `ReadReplayAsync(Stream, CancellationToken)`, and `ReadReplay(ReadOnlyMemory<byte>)` overloads on `IReplayReader<out TReplay>` and `IFortniteReplayReader`, plus `IFortniteReplayBuilder.Reset()` for safe reader reuse across multiple replays.
+- Modern C# hardening: `[GeneratedRegex]` in `ReplayReader`, eager registration validation (`ArgumentNullException.ThrowIfNull`, `ArgumentException.ThrowIfNullOrWhiteSpace`), nullable reference safety with zero library compiler warnings, and DI unit/integration test suites (`OozSharpServiceCollectionExtensionsTest`, `UnrealEncryptionTests`, `UnrealCoreServiceCollectionExtensionsTest`, `FortniteReplayReaderServiceCollectionExtensionsTest`).
+
+### Fixed
+- `NetFieldParser.ReadArrayField`: fixed export-group array fields returning `null` when `RepLayoutCmdType` remained `Ignore`.
+- `NetFieldTypeRegistry`: always register built-in `Unreal.Core` `IProperty` types alongside explicitly registered types.
+- `FortniteReplayBuilder.UpdateTeamData()`: clear previously cached teams when resetting builder state between replays.
 
 
 ## [3.2.0] - 2026-11-15
@@ -204,4 +227,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [2.3.1]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/2.3.1
 [2.4.0]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/2.4.0
 [3.0.0]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.0
+[3.0.1]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.1
+[3.0.2]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.2
+[3.0.3]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.3
+[3.0.4]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.4
+[3.0.5]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.0.5
+[3.1.0]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.1.0
+[3.1.1]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/3.1.1
+[4.0.0]: https://github.com/Shiqan/FortniteReplayDecompressor/releases/tag/4.0.0
 

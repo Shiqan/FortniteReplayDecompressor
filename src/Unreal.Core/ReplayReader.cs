@@ -52,7 +52,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected const int MAX_GUID_COUNT = 2048;
 
     protected readonly ILogger? _logger;
-    protected T Replay { get; set; } = default!;
+    protected T Replay { get; set; } = new();
 
     /// <summary>
     /// Replay time (in seconds) of the demo frame that is currently being read.
@@ -1566,20 +1566,21 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// </summary>
     protected internal virtual bool ReceiveExternalData(NetFieldExportGroup group, uint channelIndex)
     {
-        if (Channels[channelIndex] is null)
+        var channel = Channels[channelIndex];
+        if (channel is null)
         {
             _logger?.LogError("No channel found for {ChannelIndex}", channelIndex);
             return false;
         }
 
-        if (Channels[channelIndex]!.IsIgnoringGroup(group.PathName))
+        if (channel.IsIgnoringGroup(group.PathName))
         {
             _logger?.LogInformation("Ignoring channel for type {GroupPath}", group.PathName);
             return false;
         }
 
         _logger?.LogDebug("ReceiveExternalData: group {GroupPath}", group.PathName);
-        if (_netGuidCache.TryGetExternalData(Channels[channelIndex]?.Actor?.ActorNetGUID?.Value, out var externalData))
+        if (_netGuidCache.TryGetExternalData(channel.Actor?.ActorNetGUID?.Value, out var externalData))
         {
             OnExternalDataRead(channelIndex, externalData);
         }
@@ -1607,7 +1608,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        if (!Channels[channelIndex]!.IsIgnoringGroup(netFieldExportGroup.PathName) && _netFieldParser.WillReadType(netFieldExportGroup.PathName) && !reader.AtEnd())
+        if (Channels[channelIndex]?.IsIgnoringGroup(netFieldExportGroup.PathName) != true && _netFieldParser.WillReadType(netFieldExportGroup.PathName) && !reader.AtEnd())
         {
             _logger?.LogWarning("ReceivedRPC: ReceivePropertiesForRPC - Mismatch read. (bunch: {BunchIndex})", bunchIndex);
             return false;
@@ -1746,13 +1747,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         exportGroup = default;
 
-        if (Channels[channelIndex] is null)
+        var channel = Channels[channelIndex];
+        if (channel is null)
         {
             _logger?.LogError("No channel found for {ChannelIndex}", channelIndex);
             return false;
         }
 
-        if (Channels[channelIndex]!.IsIgnoringGroup(group.PathName))
+        if (channel.IsIgnoringGroup(group.PathName))
         {
             _logger?.LogInformation("Ignoring channel for type {GroupPath}", group.PathName);
             return false;
@@ -1761,7 +1763,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         if (!_netFieldParser.WillReadType(group.PathName))
         {
             _logger?.LogInformation("Not reading type {GroupPath}", group.PathName);
-            Channels[channelIndex]!.IgnoreGroup(group.PathName);
+            channel.IgnoreGroup(group.PathName);
 
 #if DEBUG
             Debug("not-reading-groups", group.PathName);
@@ -1887,9 +1889,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             OnExportRead(channelIndex, exportGroup);
         }
 
-        if (Channels[channelIndex] is { } channel && channel.IsIgnoringGroup(group.PathName) && _parseMode != ParseMode.Debug)
+        if (Channels[channelIndex] is { } currentChannel && currentChannel.IsIgnoringGroup(group.PathName) && _parseMode != ParseMode.Debug)
         {
-            channel.IgnoreGroup(group.PathName);
+            currentChannel.IgnoreGroup(group.PathName);
         }
 
         return true;

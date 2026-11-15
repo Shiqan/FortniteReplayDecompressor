@@ -9,6 +9,7 @@ public sealed class DataBunch
 {
     public DataBunch()
     {
+        Archive = new NetBitReader();
     }
 
     public DataBunch(DataBunch InBunch)
@@ -34,7 +35,8 @@ public sealed class DataBunch
         bIgnoreRPCs = InBunch.bIgnoreRPCs;
         CloseReason = InBunch.CloseReason;
     }
-    public FBitArchive Archive { get; set; } = default!;
+
+    public FBitArchive Archive { get; set; }
     public int PacketId { get; set; }
     public uint ChIndex { get; set; }
 

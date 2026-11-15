@@ -271,7 +271,12 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
                 defaultValue = Activator.CreateInstance(property.PropertyType);
             }
 
-            var attribute = (NetFieldAttribute)(netFieldExportAttribute ?? (object)handleAttribute!);
+            NetFieldAttribute? attribute = (NetFieldAttribute?)netFieldExportAttribute ?? handleAttribute;
+            if (attribute is null)
+            {
+                continue;
+            }
+
             var netFieldInfo = new NetFieldInfo(
                 MovementAttribute: property.GetCustomAttribute<RepMovementAttribute>(),
                 Attribute: attribute,

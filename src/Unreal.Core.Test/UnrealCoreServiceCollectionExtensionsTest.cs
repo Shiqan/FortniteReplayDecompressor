@@ -1,5 +1,7 @@
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Unreal.Core.Attributes;
 using Unreal.Core.Contracts;
 using Unreal.Core.Models;
 using Unreal.Core.Models.Enums;
@@ -91,5 +93,56 @@ public class UnrealCoreServiceCollectionExtensionsTest
 
         var exception = Assert.Throws<ArgumentException>(() => services.AddType(typeof(string)));
         Assert.Contains(nameof(INetFieldExportGroup), exception.Message);
+    }
+
+    [Fact]
+    public void AddTypesFromAssemblies_AndIgnoreExportGroups_WorkAcrossOverloads()
+    {
+        var services = new ServiceCollection();
+        Assembly[] assemblies = [typeof(NetFieldParserTest).Assembly];
+
+        services
+            .AddUnrealCore(options => options.ParseMode = ParseMode.Full)
+            .AddTypesFromAssemblies(assemblies)
+            .AddTypesFromAssemblies((IEnumerable<Assembly>)assemblies)
+            .AddType<TestPrefixGroup>()
+            .IgnoreExportGroups(typeof(NetFieldGroup1), typeof(NetFieldGroup2));
+
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<INetFieldTypeRegistry>();
+
+        Assert.Contains(typeof(TestPrefixGroup), registry.RegisteredTypes);
+        Assert.Contains(typeof(FDateTime), registry.PropertyTypes);
+        Assert.Contains(typeof(NetFieldGroup1), registry.IgnoredTypes);
+        Assert.Contains(typeof(NetFieldGroup2), registry.IgnoredTypes);
+        Assert.False(registry.WillReadType("group1"));
+        Assert.False(registry.WillReadType("group2"));
+        Assert.True(registry.WillReadType("/Script/Test/Prefix_123"));
+        Assert.True(registry.WillReadClassNetCache("classnetcache1"));
+        Assert.False(registry.WillReadClassNetCache("nonexistent_classnetcache"));
+    }
+
+    [Fact]
+    public void RegistryAndReaderOptions_SupportDirectFluentConfiguration()
+    {
+        var registryOptions = new NetFieldRegistryOptions()
+            .AddType<NetFieldGroup1>()
+            .AddTypesFromAssemblies([typeof(FDateTime).Assembly]);
+
+        var readerOptions = new ReplayReaderOptions()
+            .IgnoreExportGroup<NetFieldGroup2>()
+            .IgnoreExportGroups((IEnumerable<Type>)[typeof(NetFieldGroup1)]);
+
+        Assert.Contains(typeof(NetFieldGroup1), registryOptions.RegisteredTypes);
+        Assert.Contains(typeof(FDateTime), registryOptions.RegisteredTypes);
+        Assert.Contains(typeof(NetFieldGroup1), readerOptions.IgnoredExportGroups);
+        Assert.Contains(typeof(NetFieldGroup2), readerOptions.IgnoredExportGroups);
+    }
+
+    [NetFieldExportGroupPrefix("/Script/Test/Prefix_", minimalParseMode: ParseMode.Normal)]
+    private sealed class TestPrefixGroup : INetFieldExportGroup
+    {
+        [NetFieldExport("Value", RepLayoutCmdType.PropertyInt)]
+        public int Value { get; set; }
     }
 }

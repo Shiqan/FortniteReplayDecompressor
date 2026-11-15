@@ -30,18 +30,8 @@ public sealed class ReplayReaderOptions
     /// <summary>
     /// Excludes the specified export group <paramref name="types"/> from net-field parsing.
     /// </summary>
-    public ReplayReaderOptions IgnoreExportGroups(params Type[] types)
-    {
-        ArgumentNullException.ThrowIfNull(types);
-
-        foreach (var type in types)
-        {
-            ArgumentNullException.ThrowIfNull(type);
-            IgnoredExportGroups.Add(type);
-        }
-
-        return this;
-    }
+    public ReplayReaderOptions IgnoreExportGroups(params Type[] types) =>
+        IgnoreExportGroups((IEnumerable<Type>)types);
 
     /// <summary>
     /// Excludes the specified export group <paramref name="types"/> from net-field parsing.

@@ -5,13 +5,13 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports.Weapons;
 
 [NetFieldExportGroup("/Game/Weapons/FORT_Rifles/Blueprints/Assault/B_Minigun_Athena.B_Minigun_Athena_C", minimalParseMode: ParseMode.Debug)]
-public class Minigun : BaseWeapon
+public sealed class Minigun : BaseWeapon
 {
     [NetFieldExport("ChargeStatusPack", RepLayoutCmdType.Property)]
-    public DebuggingObject ChargeStatusPack { get; set; }
+    public DebuggingObject? ChargeStatusPack { get; set; }
 
     [NetFieldExport("CurrentSpinAudioComponent", RepLayoutCmdType.Property)]
-    public NetworkGUID CurrentSpinAudioComponent { get; set; }
+    public NetworkGUID? CurrentSpinAudioComponent { get; set; }
 
     [NetFieldExport("bIsChargingWeapon", RepLayoutCmdType.PropertyBool)]
     public bool? bIsChargingWeapon { get; set; }

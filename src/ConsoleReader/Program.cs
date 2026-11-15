@@ -1,30 +1,31 @@
 ﻿using System.Diagnostics;
-using FortniteReplayReader;
+using FortniteReplayReader.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Unreal.Core.Models.Enums;
 
-// Set up dependency injection and logging services
-var serviceCollection = new ServiceCollection()
+using var provider = new ServiceCollection()
     .AddLogging(loggingBuilder => loggingBuilder
         .AddConsole()
-        .SetMinimumLevel(LogLevel.Warning));
-var provider = serviceCollection.BuildServiceProvider();
-var logger = provider.GetService<ILogger<Program>>();
+        .SetMinimumLevel(LogLevel.Warning))
+    .AddFortniteReplayReader(options =>
+    {
+#if DEBUG
+        options.ParseMode = ParseMode.Normal;
+#else
+        options.ParseMode = ParseMode.Minimal;
+#endif
+    })
+    .BuildServiceProvider();
+
+var reader = provider.GetRequiredService<IFortniteReplayReader>();
 
 // Define the folder containing replay files
-//var replayFilesFolder = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), @"FortniteGame\Saved\Demos");
 var replayFilesFolder = @"C:\Users\ferro\Downloads\";
 var replayFiles = Directory.EnumerateFiles(replayFilesFolder, "*.replay");
 
 var sw = new Stopwatch();
 long total = 0;
-
-#if DEBUG
-var reader = new ReplayReader(logger, ParseMode.Normal);
-#else
-var reader = new ReplayReader(null, ParseMode.Minimal);
-#endif
 
 foreach (var replayFile in replayFiles)
 {

@@ -192,6 +192,6 @@ public class PlayerElimTest
             Branch = "++Fortnite+Release-11.31"
         };
 
-        Assert.Throws<PlayerEliminationException>(() => reader.ParseElimination(archive, null));
+        Assert.Throws<PlayerEliminationException>(() => reader.ParseElimination(archive, new EventInfo()));
     }
 }

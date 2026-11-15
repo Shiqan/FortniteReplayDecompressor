@@ -1,33 +1,37 @@
 ﻿namespace FortniteReplayReader.Models;
 
-public class GameData
+public sealed class GameData
 {
-    public string GameSessionId { get; set; }
-    public DateTime? UtcTimeStartedMatch { get; set; }
-    public float? MatchEndTime { get; set; }
-    public string MapInfo { get; set; }
-    public string CurrentPlaylist { get; set; }
-    public IEnumerable<string> AdditionalPlaylistLevels { get; set; }
-    public IList<string> ActiveGameplayModifiers { get; set; } = new List<string>();
+    private readonly List<string?> _activeGameplayModifiers = [];
+
+    public string? GameSessionId { get; internal set; }
+    public DateTime? UtcTimeStartedMatch { get; internal set; }
+    public float? MatchEndTime { get; internal set; }
+    public string? MapInfo { get; internal set; }
+    public string? CurrentPlaylist { get; internal set; }
+    public IEnumerable<string?>? AdditionalPlaylistLevels { get; internal set; }
+    public IReadOnlyList<string?> ActiveGameplayModifiers => _activeGameplayModifiers;
 
     /// <summary>
     /// Actor Id of recording player.
     /// </summary>
-    public uint? RecorderId { get; set; }
+    public uint? RecorderId { get; internal set; }
 
-    public int? MaxPlayers { get; set; }
-    public int? TotalTeams { get; set; }
-    public int? TotalBots { get; set; }
-    public int? TeamSize { get; set; }
-    public int? TotalPlayerStructures { get; set; }
+    public int? MaxPlayers { get; internal set; }
+    public int? TotalTeams { get; internal set; }
+    public int? TotalBots { get; internal set; }
+    public int? TeamSize { get; internal set; }
+    public int? TotalPlayerStructures { get; internal set; }
 
     public bool IsTournamentRound => TournamentRound > 0;
-    public int? TournamentRound { get; set; }
-    public bool? IsLargeTeamGame { get; set; }
+    public int? TournamentRound { get; internal set; }
+    public bool? IsLargeTeamGame { get; internal set; }
 
-    public float? AircraftStartTime { get; set; }
-    public float? SafeZonesStartTime { get; set; }
+    public float? AircraftStartTime { get; internal set; }
+    public float? SafeZonesStartTime { get; internal set; }
 
-    public uint? WinningTeam { get; set; }
-    public IEnumerable<int> WinningPlayerIds { get; set; }
+    public uint? WinningTeam { get; internal set; }
+    public IEnumerable<int>? WinningPlayerIds { get; internal set; }
+
+    internal void AddGameplayModifier(string? modifier) => _activeGameplayModifiers.Add(modifier);
 }

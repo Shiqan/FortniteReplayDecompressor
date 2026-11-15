@@ -2,12 +2,12 @@
 
 namespace OozSharp;
 
-public unsafe class KrakenHeader
+internal sealed unsafe class KrakenHeader
 {
-    public DecoderTypes DecoderType { get; set; }
-    public bool RestartDecoder { get; set; }
-    public bool Uncompressed { get; set; }
-    public bool UseChecksums { get; set; }
+    public DecoderTypes DecoderType { get; init; }
+    public bool RestartDecoder { get; init; }
+    public bool Uncompressed { get; init; }
+    public bool UseChecksums { get; init; }
 
     public KrakenHeader(byte* source)
     {

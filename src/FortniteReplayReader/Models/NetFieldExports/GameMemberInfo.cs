@@ -10,7 +10,7 @@ namespace FortniteReplayReader.Models.NetFieldExports;
 /// However, <see cref="FortPlayerState"/> also contains this information, so no need to track this group.
 /// </summary>
 [NetFieldExportGroup("/Script/FortniteGame.GameMemberInfo", minimalParseMode: ParseMode.Ignore)]
-public class GameMemberInfo : INetFieldExportGroup
+public sealed class GameMemberInfo : INetFieldExportGroup
 {
     [NetFieldExport("SquadId", RepLayoutCmdType.PropertyByte)]
     public byte SquadId { get; set; }
@@ -19,5 +19,5 @@ public class GameMemberInfo : INetFieldExportGroup
     public int TeamIndex { get; set; }
 
     [NetFieldExport("MemberUniqueId", RepLayoutCmdType.PropertyNetId)]
-    public string MemberUniqueId { get; set; }
+    public string? MemberUniqueId { get; set; }
 }

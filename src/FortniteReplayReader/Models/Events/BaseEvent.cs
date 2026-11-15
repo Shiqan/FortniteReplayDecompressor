@@ -5,5 +5,5 @@ namespace FortniteReplayReader.Models.Events;
 
 public abstract class BaseEvent : IEvent
 {
-    public EventInfo Info { get; set; }
+    public EventInfo Info { get; init; } = new();
 }

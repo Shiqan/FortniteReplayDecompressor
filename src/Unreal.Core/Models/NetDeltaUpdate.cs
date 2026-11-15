@@ -5,7 +5,7 @@ namespace Unreal.Core.Models;
 /// <summary>
 /// Send on <see cref="ReplayReader{T}.NetDeltaSerialize(FBitArchive, NetFieldExportGroup, uint, bool)"/>
 /// </summary>
-public class NetDeltaUpdate
+public sealed class NetDeltaUpdate
 {
     public int ElementIndex { get; set; }
     public INetFieldExportGroup? Export { get; set; }

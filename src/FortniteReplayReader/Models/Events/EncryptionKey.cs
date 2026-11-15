@@ -1,6 +1,6 @@
 namespace FortniteReplayReader.Models.Events;
 
-public class EncryptionKey : BaseEvent
+public sealed class EncryptionKey : BaseEvent
 {
-    public string Key { get; set; }
+    public string? Key { get; init; }
 }

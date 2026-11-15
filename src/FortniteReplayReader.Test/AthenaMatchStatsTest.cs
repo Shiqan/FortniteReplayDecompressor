@@ -1,5 +1,6 @@
 using FortniteReplayReader.Extensions;
 using FortniteReplayReader.Models.Events;
+using Unreal.Core.Models;
 using Xunit;
 
 namespace FortniteReplayReader.Test;
@@ -34,14 +35,13 @@ public class TestAthenaMatchStats
         using var stream = new MemoryStream(rawData);
         using var archive = new Unreal.Core.BinaryReader(stream);
         var reader = new ReplayReader();
-        var result = reader.ParseMatchStats(archive, null);
+        var result = reader.ParseMatchStats(archive, new EventInfo());
 
         Assert.True(archive.AtEnd());
         Assert.False(archive.IsError);
 
         var expected = new Stats
         {
-            Info = null,
             Unknown = 0,
             Accuracy = 24f,
             Eliminations = 0,
@@ -72,7 +72,7 @@ public class TestAthenaMatchStats
         using var stream = new MemoryStream(rawData);
         using var archive = new Unreal.Core.BinaryReader(stream);
         var reader = new ReplayReader();
-        var result = reader.ParseMatchStats(archive, null);
+        var result = reader.ParseMatchStats(archive, new EventInfo());
 
         Assert.True(archive.AtEnd());
         Assert.False(archive.IsError);
@@ -108,7 +108,7 @@ public class TestAthenaMatchStats
         using var stream = new MemoryStream(rawData);
         using var archive = new Unreal.Core.BinaryReader(stream);
         var reader = new ReplayReader();
-        var result = reader.ParseMatchStats(archive, null);
+        var result = reader.ParseMatchStats(archive, new EventInfo());
 
         Assert.True(archive.AtEnd());
         Assert.False(archive.IsError);

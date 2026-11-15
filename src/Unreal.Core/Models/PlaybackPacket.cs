@@ -6,11 +6,11 @@ namespace Unreal.Core.Models;
 /// PlaybackPackets are used to buffer packets up when we read a demo frame, which we can then process when the time is right
 /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Classes/Engine/DemoNetDriver.h#L84
 /// </summary>
-public class PlaybackPacket
+public sealed record PlaybackPacket
 {
-    public byte[] Data { get; set; }
-    public float TimeSeconds { get; set; }
-    public int LevelIndex { get; set; }
-    public uint SeenLevelIndex { get; set; }
-    public PacketState State { get; set; }
+    public byte[] Data { get; init; } = [];
+    public float TimeSeconds { get; init; }
+    public int LevelIndex { get; init; }
+    public uint SeenLevelIndex { get; init; }
+    public PacketState State { get; init; }
 }

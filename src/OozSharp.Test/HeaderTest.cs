@@ -6,15 +6,15 @@ namespace OozSharp.Test;
 public unsafe class HeaderTest
 {
     [Theory]
-    [InlineData(new byte[] { 0x8C, 0x0A }, DecoderTypes.Mermaid)]
-    [InlineData(new byte[] { 0x8C, 0x08 }, DecoderTypes.LZNA)]
-    [InlineData(new byte[] { 0x8C, 0x0B }, DecoderTypes.BitKnit)]
-    public void KrakenHeaderTest(byte[] rawData, DecoderTypes type)
+    [InlineData(new byte[] { 0x8C, 0x0A }, (uint)DecoderTypes.Mermaid)]
+    [InlineData(new byte[] { 0x8C, 0x08 }, (uint)DecoderTypes.LZNA)]
+    [InlineData(new byte[] { 0x8C, 0x0B }, (uint)DecoderTypes.BitKnit)]
+    public void KrakenHeaderTest(byte[] rawData, uint expectedDecoderType)
     {
         fixed (byte* source = rawData)
         {
             var header = new KrakenHeader(source);
-            Assert.Equal(type, header.DecoderType);
+            Assert.Equal((DecoderTypes)expectedDecoderType, header.DecoderType);
             Assert.True(header.RestartDecoder);
             Assert.False(header.Uncompressed);
             Assert.False(header.UseChecksums);

@@ -6,7 +6,7 @@ namespace Unreal.Core.Models;
 ///  Floating point quaternion that can represent a rotation about an axis in 3-D space.
 ///  The X, Y, Z, W components also double as the Axis/Angle format.
 /// </summary>
-public class FQuat : IProperty
+public sealed class FQuat : IProperty
 {
     /// <summary>
     /// The quaternion's X-component.

@@ -14,27 +14,27 @@ public class Chest : BaseContainer
     public int ResourceType { get; set; }
 
     [NetFieldExport("ProxyGameplayCueDamagePhysicalMagnitude", RepLayoutCmdType.Ignore)]
-    public DebuggingObject ProxyGameplayCueDamagePhysicalMagnitude { get; set; }
+    public DebuggingObject? ProxyGameplayCueDamagePhysicalMagnitude { get; set; }
 
     [NetFieldExport("EffectContext", RepLayoutCmdType.Ignore)]
-    public DebuggingObject EffectContext { get; set; }
+    public DebuggingObject? EffectContext { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Building/ActorBlueprints/Containers/Creative_Tiered_Chest.Creative_Tiered_Chest_C", minimalParseMode: ParseMode.Debug)]
-public class CreativeChest : Chest
+public sealed class CreativeChest : Chest
 {
     [NetFieldExport("SpawnItems", RepLayoutCmdType.Property)]
-    public DebuggingObject SpawnItems { get; set; }
+    public DebuggingObject? SpawnItems { get; set; }
 
     [NetFieldExport("PrimaryAssetName", RepLayoutCmdType.Property)]
-    public DebuggingObject PrimaryAssetName { get; set; }
+    public DebuggingObject? PrimaryAssetName { get; set; }
 
     [NetFieldExport("Quantity", RepLayoutCmdType.Property)]
-    public DebuggingObject Quantity { get; set; }
+    public DebuggingObject? Quantity { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Building/ActorBlueprints/Containers/Tiered_Chest_Athena_FactionChest_NoLocks.Tiered_Chest_Athena_FactionChest_NoLocks_C", minimalParseMode: ParseMode.Debug)]
-public class FactionChest : BaseContainer
+public sealed class FactionChest : BaseContainer
 {
     [NetFieldExport("bDestroyOnPlayerBuildingPlacement", RepLayoutCmdType.PropertyBool)]
     public bool? bDestroyOnPlayerBuildingPlacement { get; set; }

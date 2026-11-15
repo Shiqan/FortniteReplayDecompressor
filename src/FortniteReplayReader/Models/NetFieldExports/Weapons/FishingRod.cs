@@ -5,13 +5,13 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports.Weapons;
 
 [NetFieldExportGroup("/Game/Athena/Items/Consumables/FloppingRabbit/B_FloppingRabbit_Weap_Athena.B_FloppingRabbit_Weap_Athena_C", minimalParseMode: ParseMode.Debug)]
-public class FishingRod : BaseWeapon
+public sealed class FishingRod : BaseWeapon
 {
     [NetFieldExport("Projectile", RepLayoutCmdType.Property)]
-    public NetworkGUID Projectile { get; set; }
+    public NetworkGUID? Projectile { get; set; }
 
     [NetFieldExport("Wire", RepLayoutCmdType.Property)]
-    public NetworkGUID Wire { get; set; }
+    public NetworkGUID? Wire { get; set; }
 
     [NetFieldExport("HideBobber", RepLayoutCmdType.PropertyBool)]
     public bool? HideBobber { get; set; }
@@ -21,7 +21,7 @@ public class FishingRod : BaseWeapon
 }
 
 [NetFieldExportGroup("/Game/Athena/Items/Consumables/FloppingRabbit/B_Athena_FloppingRabbit_Wire.B_Athena_FloppingRabbit_Wire_C", minimalParseMode: ParseMode.Debug)]
-public class FishingRodWire : BaseWeapon
+public sealed class FishingRodWire : BaseWeapon
 {
     [NetFieldExport("ReplicatedMovement", RepLayoutCmdType.RepMovement)]
     [RepMovement(
@@ -31,23 +31,23 @@ public class FishingRodWire : BaseWeapon
     public FRepMovement ReplicatedMovement { get; set; }
 
     [NetFieldExport("Projectile", RepLayoutCmdType.Property)]
-    public NetworkGUID Projectile { get; set; }
+    public NetworkGUID? Projectile { get; set; }
 
     [NetFieldExport("Projectile Actor", RepLayoutCmdType.Property)]
-    public NetworkGUID ProjectileActor { get; set; }
+    public NetworkGUID? ProjectileActor { get; set; }
 
     [NetFieldExport("PlayerPawn", RepLayoutCmdType.Property)]
-    public NetworkGUID PlayerPawn { get; set; }
+    public NetworkGUID? PlayerPawn { get; set; }
 
     [NetFieldExport("CatchParticleOn", RepLayoutCmdType.PropertyBool)]
     public bool? CatchParticleOn { get; set; }
 
     [NetFieldExport("Weapon", RepLayoutCmdType.Property)]
-    public NetworkGUID Weapon { get; set; }
+    public NetworkGUID? Weapon { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Athena/Items/Consumables/HappyGhost/B_HappyGhost_Athena.B_HappyGhost_Athena_C", minimalParseMode: ParseMode.Debug)]
-public class Harpoon : BaseWeapon
+public sealed class Harpoon : BaseWeapon
 {
     [NetFieldExport("HideProj", RepLayoutCmdType.PropertyBool)]
     public bool? HideProj { get; set; }

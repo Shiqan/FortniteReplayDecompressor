@@ -6,5 +6,5 @@ namespace FortniteReplayReader.Models.NetFieldExports.Weapons;
 public abstract class BaseExplosion
 {
     [NetFieldExportRPC("BroadcastExplosion", "/Script/FortniteGame.FortGameplayEffectDeliveryActor:BroadcastExplosion", isFunction: true)]
-    public BroadcastExplosion BroadcastExplosion { get; set; }
+    public BroadcastExplosion? BroadcastExplosion { get; set; }
 }

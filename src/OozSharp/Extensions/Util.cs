@@ -1,6 +1,6 @@
 ﻿namespace OozSharp.Extensions;
 
-public static unsafe class Util
+internal static unsafe class Util
 {
     public static void Copy64(byte* destination, byte* source) => *(ulong*)destination = *(ulong*)source;
 

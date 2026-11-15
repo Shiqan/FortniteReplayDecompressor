@@ -7,7 +7,7 @@ namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Spectating/BP_ReplayPC_Athena.BP_ReplayPC_Athena_C", minimalParseMode: ParseMode.Minimal)]
 [PlayerController("BP_ReplayPC_Athena_C")]
-public class ReplayPC : INetFieldExportGroup
+public sealed class ReplayPC : INetFieldExportGroup
 {
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
     public int? Role { get; set; }
@@ -19,5 +19,5 @@ public class ReplayPC : INetFieldExportGroup
     public uint PlayerState { get; set; }
 
     [NetFieldExport("SpawnLocation", RepLayoutCmdType.PropertyVector)]
-    public FVector SpawnLocation { get; set; }
+    public FVector? SpawnLocation { get; set; }
 }

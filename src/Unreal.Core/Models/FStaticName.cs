@@ -3,9 +3,9 @@ using Unreal.Core.Models.Enums;
 
 namespace Unreal.Core.Models;
 
-public class FStaticName : IProperty
+public sealed class FStaticName : IProperty
 {
-    public string Value { get; private set; }
+    public string? Value { get; private set; }
 
     public void Serialize(NetBitReader reader)
     {
@@ -29,10 +29,10 @@ public class FStaticName : IProperty
         }
 
         var inString = reader.ReadFString();
-        var inNumber = reader.ReadInt32();
+        _ = reader.ReadInt32();
 
         Value = inString;
     }
 
-    public override string ToString() => Value;
+    public override string? ToString() => Value;
 }

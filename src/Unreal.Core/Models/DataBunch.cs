@@ -5,11 +5,10 @@ namespace Unreal.Core.Models;
 /// <summary>
 /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Public/Net/DataBunch.h#L112
 /// </summary>
-public class DataBunch
+public sealed class DataBunch
 {
     public DataBunch()
     {
-
     }
 
     public DataBunch(DataBunch InBunch)
@@ -17,7 +16,9 @@ public class DataBunch
         Archive = InBunch.Archive;
         PacketId = InBunch.PacketId;
         ChIndex = InBunch.ChIndex;
+#pragma warning disable CS0618 // Internal back-compat copy of deprecated field
         ChType = InBunch.ChType;
+#pragma warning restore CS0618
         ChName = InBunch.ChName;
         ChSequence = InBunch.ChSequence;
         bOpen = InBunch.bOpen;
@@ -33,7 +34,7 @@ public class DataBunch
         bIgnoreRPCs = InBunch.bIgnoreRPCs;
         CloseReason = InBunch.CloseReason;
     }
-    public FBitArchive Archive { get; set; }
+    public FBitArchive Archive { get; set; } = default!;
     public int PacketId { get; set; }
     public uint ChIndex { get; set; }
 

@@ -6,7 +6,7 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports.AI;
 
 [NetFieldExportGroup("/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C", minimalParseMode: ParseMode.Full)]
-public class PhoebePlayerPawn : PlayerPawn
+public sealed class PhoebePlayerPawn : PlayerPawn
 {
 }
 
@@ -27,15 +27,15 @@ public class MangPlayerPawn : PlayerPawn
 }
 
 [NetFieldExportGroup("/Game/Athena/AI/MANG/BP_MangPlayerPawn_Boss_AdventureGirl.BP_MangPlayerPawn_Boss_AdventureGirl_C", minimalParseMode: ParseMode.Full)]
-public class MangBossPlayerPawn : MangPlayerPawn
+public sealed class MangBossPlayerPawn : MangPlayerPawn
 {
 }
 
 [NetFieldExportGroup("/Game/Athena/AI/MANG/MangDataTracker.MangDataTracker_C", minimalParseMode: ParseMode.Full)]
-public class MangDataTracker : INetFieldExportGroup
+public sealed class MangDataTracker : INetFieldExportGroup
 {
     [NetFieldExport("BotPawn", RepLayoutCmdType.Property)]
-    public ActorGuid BotPawn { get; set; }
+    public ActorGuid? BotPawn { get; set; }
 
     [NetFieldExport("CurrentBotAlertLevel", RepLayoutCmdType.Enum)]
     public int? CurrentBotAlertLevel { get; set; }

@@ -4,48 +4,64 @@ using Unreal.Core.Models.Enums;
 
 namespace Unreal.Core.Models;
 
-//Purely for debugging. It's not optimized
-public class DebuggingObject : IProperty
+// Purely for debugging. It's not optimized.
+public sealed class DebuggingObject : IProperty
 {
     private enum VectorType { Normal, Vector10, Vector100, Quantize };
     private enum RotatorType { Byte, Short };
 
+    private static readonly Type[] s_defaultPropertyTypes =
+        typeof(DebuggingObject).Assembly.GetTypes()
+            .Where(x => typeof(IProperty).IsAssignableFrom(x) && !x.IsInterface && !x.IsAbstract)
+            .ToArray();
+
+    private readonly IReadOnlyCollection<Type> _propertyTypes;
+    private NetBitReader _reader = new();
+
+    public DebuggingObject()
+        : this(s_defaultPropertyTypes)
+    {
+    }
+
+    public DebuggingObject(IReadOnlyCollection<Type> propertyTypes)
+    {
+        ArgumentNullException.ThrowIfNull(propertyTypes);
+        _propertyTypes = propertyTypes;
+    }
+
     public byte[] Bytes => AsByteArray();
     public int TotalBits { get; private set; }
-    public bool? BoolValue => TotalBits == 1 ? _reader.PeekBit() : new bool?();
-    public int? ShortValue => Bytes.Length == 2 ? BitConverter.ToInt16(Bytes, 0) : new short?();
-    public float? FloatValue => Bytes.Length == 4 ? BitConverter.ToSingle(Bytes, 0) : new float?();
-    public int? IntValue => Bytes.Length == 4 ? BitConverter.ToInt32(Bytes, 0) : new int?();
-    public long? LongValue => Bytes.Length == 8 ? BitConverter.ToInt64(Bytes, 0) : new long?();
-    public int? ByteValue => Bytes.Length == 1 ? Bytes[0] : new byte?();
+    public bool? BoolValue => TotalBits == 1 ? _reader.PeekBit() : null;
+    public int? ShortValue => Bytes.Length == 2 ? BitConverter.ToInt16(Bytes, 0) : null;
+    public float? FloatValue => Bytes.Length == 4 ? BitConverter.ToSingle(Bytes, 0) : null;
+    public int? IntValue => Bytes.Length == 4 ? BitConverter.ToInt32(Bytes, 0) : null;
+    public long? LongValue => Bytes.Length == 8 ? BitConverter.ToInt64(Bytes, 0) : null;
+    public int? ByteValue => Bytes.Length == 1 ? Bytes[0] : null;
     public uint IntPacked => AsIntPacked();
-    public string NetId => AsNetId();
+    public string? NetId => AsNetId();
     public List<IProperty> PotentialProperties => AsPotentialPropeties();
-    public List<DebuggingHandle> PossibleExport => AsExportHandle();
+    public List<DebuggingHandle>? PossibleExport => AsExportHandle();
 
-    public FVector QuantizeVector => AsVector(VectorType.Quantize);
-    public FVector VectorNormal => AsVector(VectorType.Normal);
-    public FVector Vector10 => AsVector(VectorType.Vector10);
-    public FVector Vector100 => AsVector(VectorType.Vector100);
-    public FRotator RotatorByte => AsRotator(RotatorType.Byte);
-    public FRotator RotatorShort => AsRotator(RotatorType.Short);
+    public FVector? QuantizeVector => AsVector(VectorType.Quantize);
+    public FVector? VectorNormal => AsVector(VectorType.Normal);
+    public FVector? Vector10 => AsVector(VectorType.Vector10);
+    public FVector? Vector100 => AsVector(VectorType.Vector100);
+    public FRotator? RotatorByte => AsRotator(RotatorType.Byte);
+    public FRotator? RotatorShort => AsRotator(RotatorType.Short);
 
     public FRepMovement RepMovement => AsRepMovement();
     public string AsciiString => Encoding.ASCII.GetString(Bytes);
-    public string UnicodeString => Encoding.ASCII.GetString(Bytes);
+    public string UnicodeString => Encoding.Unicode.GetString(Bytes);
 
     public string FString => AsFString();
-    public string StaticName => AsStaticName();
-    public object[] Array => AsArray();
+    public string? StaticName => AsStaticName();
+    public object?[]? Array => AsArray();
     public bool DidError => _reader.IsError;
-
-    private static readonly IEnumerable<Type> _propertyTypes = AppDomain.CurrentDomain.GetAssemblies().SelectMany(x => x.GetTypes())
-        .Where(x => typeof(IProperty).IsAssignableFrom(x) && !x.IsInterface && !x.IsAbstract);
-
-    private NetBitReader _reader;
 
     public void Serialize(NetBitReader reader)
     {
+        ArgumentNullException.ThrowIfNull(reader);
+
         _reader = new NetBitReader(reader.ReadBits(reader.GetBitsLeft()))
         {
             EngineNetworkVersion = reader.EngineNetworkVersion
@@ -68,7 +84,7 @@ public class DebuggingObject : IProperty
         return _reader.ReadFString();
     }
 
-    private string AsNetId()
+    private string? AsNetId()
     {
         _reader.Reset();
 
@@ -82,7 +98,7 @@ public class DebuggingObject : IProperty
         return netId;
     }
 
-    private FRotator AsRotator(RotatorType type)
+    private FRotator? AsRotator(RotatorType type)
     {
         _reader.Reset();
 
@@ -107,7 +123,7 @@ public class DebuggingObject : IProperty
         return _reader.ReadIntPacked();
     }
 
-    private FVector AsVector(VectorType type)
+    private FVector? AsVector(VectorType type)
     {
         _reader.Reset();
 
@@ -142,7 +158,7 @@ public class DebuggingObject : IProperty
         return repMovement;
     }
 
-    private string AsStaticName()
+    private string? AsStaticName()
     {
         _reader.Reset();
 
@@ -150,15 +166,9 @@ public class DebuggingObject : IProperty
 
         if (isHardcoded)
         {
-            uint nameIndex;
-            if (_reader.EngineNetworkVersion < EngineNetworkVersionHistory.HISTORY_CHANNEL_NAMES)
-            {
-                nameIndex = _reader.ReadUInt32();
-            }
-            else
-            {
-                nameIndex = _reader.ReadIntPacked();
-            }
+            uint nameIndex = _reader.EngineNetworkVersion < EngineNetworkVersionHistory.HISTORY_CHANNEL_NAMES
+                ? _reader.ReadUInt32()
+                : _reader.ReadIntPacked();
 
             if (_reader.IsError || !_reader.AtEnd())
             {
@@ -169,7 +179,7 @@ public class DebuggingObject : IProperty
         }
 
         var inString = _reader.ReadFString();
-        var inNumber = _reader.ReadInt32();
+        _ = _reader.ReadInt32();
 
         if (_reader.IsError || !_reader.AtEnd())
         {
@@ -179,13 +189,13 @@ public class DebuggingObject : IProperty
         return inString;
     }
 
-    private object[] AsArray()
+    private object?[]? AsArray()
     {
         _reader.Reset();
 
         var totalElements = _reader.ReadIntPacked();
 
-        var data = new object[totalElements];
+        var data = new object?[totalElements];
 
         while (true)
         {
@@ -199,7 +209,6 @@ public class DebuggingObject : IProperty
 
                     if (terminator != 0x00)
                     {
-                        //Log error
                         return null;
                     }
                 }
@@ -210,7 +219,6 @@ public class DebuggingObject : IProperty
                 }
 
                 return data;
-
             }
 
             --index;
@@ -224,11 +232,7 @@ public class DebuggingObject : IProperty
 
             while (true)
             {
-                var debuggingHandle = new DebuggingHandle();
-
                 var handle = _reader.ReadIntPacked();
-
-                debuggingHandle.Handle = handle;
 
                 if (handle == 0)
                 {
@@ -238,10 +242,9 @@ public class DebuggingObject : IProperty
                 --handle;
 
                 var numBits = _reader.ReadIntPacked();
+                var debuggingHandle = new DebuggingHandle(Handle: handle, NumBits: numBits);
 
-                debuggingHandle.NumBits = numBits;
-
-                var obj = new DebuggingObject();
+                var obj = new DebuggingObject(_propertyTypes);
 
                 var tempReader = new NetBitReader(_reader.ReadBits(numBits))
                 {
@@ -255,7 +258,7 @@ public class DebuggingObject : IProperty
                 handles.Add(debuggingHandle);
             }
 
-            //Assume it's an export handle
+            // Assume it's an export handle
             if (handles.Count > 0)
             {
                 data[index] = handles;
@@ -263,7 +266,7 @@ public class DebuggingObject : IProperty
         }
     }
 
-    private List<DebuggingHandle> AsExportHandle()
+    private List<DebuggingHandle>? AsExportHandle()
     {
         _reader.Reset();
 
@@ -281,16 +284,7 @@ public class DebuggingObject : IProperty
                 break;
             }
 
-            handle--;
-
             var numBits = _reader.ReadIntPacked();
-
-            var debuggingHandle = new DebuggingHandle
-            {
-                Handle = handle,
-                NumBits = numBits
-            };
-
             if (numBits == 0)
             {
                 continue;
@@ -320,7 +314,10 @@ public class DebuggingObject : IProperty
 
             _reader.Reset();
 
-            var iProperty = (IProperty)Activator.CreateInstance(type);
+            if (Activator.CreateInstance(type) is not IProperty iProperty)
+            {
+                continue;
+            }
 
             iProperty.Serialize(_reader);
 
@@ -336,10 +333,7 @@ public class DebuggingObject : IProperty
     }
 }
 
-public class DebuggingHandle
+public sealed record DebuggingHandle(uint NumBits, uint Handle)
 {
-    public uint NumBits { get; set; }
-    public uint Handle { get; set; }
-
     public override string ToString() => $"Handle: {Handle} NumBits: {NumBits}";
 }

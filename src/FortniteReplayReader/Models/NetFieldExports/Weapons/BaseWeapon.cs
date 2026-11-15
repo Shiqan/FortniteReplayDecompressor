@@ -17,7 +17,7 @@ public abstract class BaseWeapon : INetFieldExportGroup
     public int? Role { get; set; }
 
     [NetFieldExport("Owner", RepLayoutCmdType.Property)]
-    public ActorGuid Owner { get; set; }
+    public ActorGuid? Owner { get; set; }
 
     [NetFieldExport("Instigator", RepLayoutCmdType.PropertyObject)]
     public uint? Instigator { get; set; }
@@ -29,7 +29,7 @@ public abstract class BaseWeapon : INetFieldExportGroup
     public bool? bIsReloadingWeapon { get; set; }
 
     [NetFieldExport("WeaponData", RepLayoutCmdType.Property)]
-    public ItemDefinition WeaponData { get; set; }
+    public ItemDefinition? WeaponData { get; set; }
 
     [NetFieldExport("LastFireTimeVerified", RepLayoutCmdType.PropertyFloat)]
     public float? LastFireTimeVerified { get; set; }
@@ -53,7 +53,7 @@ public abstract class BaseWeapon : INetFieldExportGroup
     public int? AmmoCount { get; set; }
 
     [NetFieldExport("AppliedAlterations", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] AppliedAlterations { get; set; }
+    public ItemDefinition[]? AppliedAlterations { get; set; }
 
     [NetFieldExport("bIsMuzzleTraceNearWall", RepLayoutCmdType.PropertyBool)]
     public bool? bIsMuzzleTraceNearWall { get; set; }

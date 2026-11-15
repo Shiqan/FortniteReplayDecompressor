@@ -3,15 +3,16 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class Llama
+public sealed class Llama
 {
     public Llama()
     {
-
     }
 
     public Llama(uint channelIndex, SupplyDropLlama drop)
     {
+        ArgumentNullException.ThrowIfNull(drop);
+
         Id = channelIndex;
         Looted = drop.Looted;
         LandingLocation = drop.FinalDestination;
@@ -19,11 +20,11 @@ public class Llama
         HasSpawnedPickups = drop.bHasSpawnedPickups;
     }
 
-    public uint Id { get; set; }
-    public FVector? Location { get; set; }
-    public bool HasSpawnedPickups { get; set; }
-    public bool Looted { get; set; }
-    public float? LootedTime { get; set; }
-    public double? LootedTimeDouble { get; set; }
-    public FVector? LandingLocation { get; set; }
+    public uint Id { get; init; }
+    public FVector? Location { get; internal set; }
+    public bool HasSpawnedPickups { get; internal set; }
+    public bool Looted { get; internal set; }
+    public float? LootedTime { get; internal set; }
+    public double? LootedTimeDouble { get; internal set; }
+    public FVector? LandingLocation { get; internal set; }
 }

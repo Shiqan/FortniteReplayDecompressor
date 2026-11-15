@@ -7,24 +7,24 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportClassNetCache("FortPlayerStateAthena_ClassNetCache", minimalParseMode: ParseMode.Debug)]
-public class FortPlayerStateCache
+public sealed class FortPlayerStateCache
 {
     [NetFieldExportRPC("Client_OnNewLevel", "/Script/FortniteGame.FortPlayerStateAthena:Client_OnNewLevel", isFunction: true)]
-    public OnNewLevel Client_OnNewLevel { get; set; }
+    public OnNewLevel? Client_OnNewLevel { get; set; }
 }
 
 
 [NetFieldExportGroup("/Script/FortniteGame.FortPlayerStateAthena", minimalParseMode: ParseMode.Minimal)]
-public class FortPlayerState : INetFieldExportGroup
+public sealed class FortPlayerState : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("Owner", RepLayoutCmdType.Ignore)]
     public uint? Owner { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("Instigator", RepLayoutCmdType.PropertyObject)]
     public uint? Instigator { get; set; }
@@ -54,13 +54,13 @@ public class FortPlayerState : INetFieldExportGroup
     public int? StartTime { get; set; }
 
     [NetFieldExport("UniqueId", RepLayoutCmdType.PropertyNetId)]
-    public string UniqueId { get; set; }
+    public string? UniqueId { get; set; }
 
     [NetFieldExport("UniqueID", RepLayoutCmdType.PropertyNetId)]
-    public string UniqueID { get; set; }
+    public string? UniqueID { get; set; }
 
     [NetFieldExport("PlayerNamePrivate", RepLayoutCmdType.Ignore)]
-    public string PlayerNamePrivate { get; set; }
+    public string? PlayerNamePrivate { get; set; }
 
     [NetFieldExport("bIsGameSessionOwner", RepLayoutCmdType.PropertyBool)]
     public bool? bIsGameSessionOwner { get; set; }
@@ -75,16 +75,16 @@ public class FortPlayerState : INetFieldExportGroup
     public int? PlayerRole { get; set; }
 
     [NetFieldExport("PartyOwnerUniqueId", RepLayoutCmdType.PropertyNetId)]
-    public string PartyOwnerUniqueId { get; set; }
+    public string? PartyOwnerUniqueId { get; set; }
 
     [NetFieldExport("WorldPlayerId", RepLayoutCmdType.PropertyInt16)]
     public short? WorldPlayerId { get; set; }
 
     [NetFieldExport("HeroType", RepLayoutCmdType.Property)]
-    public ItemDefinition HeroType { get; set; }
+    public ItemDefinition? HeroType { get; set; }
 
     [NetFieldExport("Platform", RepLayoutCmdType.PropertyString)]
-    public string Platform { get; set; }
+    public string? Platform { get; set; }
 
     [NetFieldExport("CharacterGender", RepLayoutCmdType.Enum)]
     public int? CharacterGender { get; set; }
@@ -96,7 +96,7 @@ public class FortPlayerState : INetFieldExportGroup
     public byte WasReplicatedFlags { get; set; }
 
     [NetFieldExport("Parts", RepLayoutCmdType.Property)]
-    public ItemDefinition Parts { get; set; }
+    public ItemDefinition? Parts { get; set; }
 
     [NetFieldExport("WasPartReplicatedFlags", RepLayoutCmdType.Ignore)]
     public uint? WasPartReplicatedFlags { get; set; }
@@ -105,13 +105,13 @@ public class FortPlayerState : INetFieldExportGroup
     public uint? RequiredVariantPartFlags { get; set; }
 
     [NetFieldExport("VariantRequiredCharacterParts", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] VariantRequiredCharacterParts { get; set; }
+    public ItemDefinition[]? VariantRequiredCharacterParts { get; set; }
 
     [NetFieldExport("PlayerTeamPrivate", RepLayoutCmdType.PropertyObject)]
     public uint? PlayerTeamPrivate { get; set; }
 
     [NetFieldExport("PlatformUniqueNetId", RepLayoutCmdType.PropertyNetId)]
-    public string PlatformUniqueNetId { get; set; }
+    public string? PlatformUniqueNetId { get; set; }
 
     [NetFieldExport("TeamIndex", RepLayoutCmdType.Enum)]
     public int? TeamIndex { get; set; }
@@ -150,28 +150,28 @@ public class FortPlayerState : INetFieldExportGroup
     public bool? bUsingStreamerMode { get; set; }
 
     [NetFieldExport("StreamerModeName", RepLayoutCmdType.Property)]
-    public FText StreamerModeName { get; set; }
+    public FText? StreamerModeName { get; set; }
 
     [NetFieldExport("PlayerNameCustomOverride", RepLayoutCmdType.Property)]
-    public FText PlayerNameCustomOverride { get; set; }
+    public FText? PlayerNameCustomOverride { get; set; }
 
     [NetFieldExport("TeamScorePlacement", RepLayoutCmdType.PropertyUInt32)]
     public uint? TeamScorePlacement { get; set; }
 
     [NetFieldExport("IconId", RepLayoutCmdType.PropertyString)]
-    public string IconId { get; set; }
+    public string? IconId { get; set; }
 
     [NetFieldExport("TeamScore", RepLayoutCmdType.PropertyUInt32)]
     public uint? TeamScore { get; set; }
 
     [NetFieldExport("ColorId", RepLayoutCmdType.PropertyString)]
-    public string ColorId { get; set; }
+    public string? ColorId { get; set; }
 
     [NetFieldExport("Level", RepLayoutCmdType.PropertyInt)]
     public int? Level { get; set; }
 
     [NetFieldExport("MapIndicatorPos", RepLayoutCmdType.PropertyVector2D)]
-    public FVector2D MapIndicatorPos { get; set; }
+    public FVector2D? MapIndicatorPos { get; set; }
 
     [NetFieldExport("KillScore", RepLayoutCmdType.PropertyUInt32)]
     public uint? KillScore { get; set; }
@@ -240,7 +240,7 @@ public class FortPlayerState : INetFieldExportGroup
     public FVector? DeathLocation { get; set; }
 
     [NetFieldExport("SimulatedAttributes", RepLayoutCmdType.Ignore)]
-    public DebuggingObject SimulatedAttributes { get; set; }
+    public DebuggingObject? SimulatedAttributes { get; set; }
 
     [NetFieldExport("KickedFromSessionReason", RepLayoutCmdType.Enum)]
     public int? KickedFromSessionReason { get; set; }

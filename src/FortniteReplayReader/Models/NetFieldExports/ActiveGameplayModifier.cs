@@ -6,8 +6,8 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Script/FortniteGame.ActiveGameplayModifier", minimalParseMode: ParseMode.Minimal)]
-public class ActiveGameplayModifier : INetFieldExportGroup
+public sealed class ActiveGameplayModifier : INetFieldExportGroup
 {
     [NetFieldExport("ModifierDef", RepLayoutCmdType.Property)]
-    public ItemDefinition ModifierDef { get; set; }
+    public ItemDefinition? ModifierDef { get; set; }
 }

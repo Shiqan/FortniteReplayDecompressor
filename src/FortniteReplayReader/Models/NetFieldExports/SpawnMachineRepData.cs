@@ -6,10 +6,10 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Script/FortniteGame.SpawnMachineRepData", minimalParseMode: ParseMode.Full)]
-public class SpawnMachineRepData : INetFieldExportGroup
+public sealed class SpawnMachineRepData : INetFieldExportGroup
 {
     [NetFieldExport("Location", RepLayoutCmdType.PropertyVector)]
-    public FVector Location { get; set; }
+    public FVector? Location { get; set; }
 
     [NetFieldExport("SpawnMachineState", RepLayoutCmdType.Enum)]
     public int SpawnMachineState { get; set; }

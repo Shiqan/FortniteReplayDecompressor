@@ -5,7 +5,7 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportSubGroup("/Script/FortniteGame.FortPickupAthena", minimalParseMode: ParseMode.Ignore)]
-public class FortItemEntryStateValue
+public sealed class FortItemEntryStateValue
 {
     [NetFieldExport("StateType", RepLayoutCmdType.Enum)]
     public int StateType { get; set; }
@@ -14,5 +14,5 @@ public class FortItemEntryStateValue
     public int? IntValue { get; set; }
 
     [NetFieldExport("NameValue", RepLayoutCmdType.Property)]
-    public FName NameValue { get; set; }
+    public FName? NameValue { get; set; }
 }

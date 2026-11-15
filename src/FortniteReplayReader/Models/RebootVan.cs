@@ -3,15 +3,16 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class RebootVan
+public sealed record RebootVan
 {
     public RebootVan()
     {
-
     }
 
     public RebootVan(SpawnMachineRepData spawnMachine)
     {
+        ArgumentNullException.ThrowIfNull(spawnMachine);
+
         Id = spawnMachine.SpawnMachineRepDataHandle;
         Location = spawnMachine.Location;
         SpawnMachineState = spawnMachine.SpawnMachineState;
@@ -19,9 +20,9 @@ public class RebootVan
         SpawnMachineCooldownEndTime = spawnMachine.SpawnMachineCooldownEndTime;
     }
 
-    public int Id { get; set; }
-    public FVector Location { get; set; }
-    public int SpawnMachineState { get; set; }
-    public float SpawnMachineCooldownStartTime { get; set; }
-    public float SpawnMachineCooldownEndTime { get; set; }
+    public int Id { get; init; }
+    public FVector? Location { get; init; }
+    public int SpawnMachineState { get; init; }
+    public float SpawnMachineCooldownStartTime { get; init; }
+    public float SpawnMachineCooldownEndTime { get; init; }
 }

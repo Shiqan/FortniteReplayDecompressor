@@ -6,32 +6,32 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportClassNetCache("Athena_GameState_C_ClassNetCache", minimalParseMode: ParseMode.Minimal)]
-public class GameStateCache
+public sealed class GameStateCache
 {
     [NetFieldExportRPC("ActiveGameplayModifiers", "/Script/FortniteGame.ActiveGameplayModifier", enablePropertyChecksum: false)]
-    public ActiveGameplayModifier[] ActiveGameplayModifiers { get; set; }
+    public ActiveGameplayModifier[]? ActiveGameplayModifiers { get; set; }
 
     [NetFieldExportRPC("GameMemberInfoArray", "/Script/FortniteGame.GameMemberInfo", enablePropertyChecksum: false)]
-    public GameMemberInfo[] GameMemberInfoArray { get; set; }
+    public GameMemberInfo[]? GameMemberInfoArray { get; set; }
 
     [NetFieldExportRPC("CurrentPlaylistInfo", "CurrentPlaylistInfo", customStruct: true)]
-    public PlaylistInfo CurrentPlaylistInfo { get; set; }
+    public PlaylistInfo? CurrentPlaylistInfo { get; set; }
 
     [NetFieldExportRPC("SpawnMachineRepData", "/Script/FortniteGame.SpawnMachineRepData", enablePropertyChecksum: false)]
-    public SpawnMachineRepData SpawnMachineRepData { get; set; }
+    public SpawnMachineRepData? SpawnMachineRepData { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Athena/Athena_GameState.Athena_GameState_C", minimalParseMode: ParseMode.Minimal)]
-public class GameState : INetFieldExportGroup
+public sealed class GameState : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("GameModeClass", RepLayoutCmdType.Ignore)]
-    public ItemDefinition GameModeClass { get; set; }
+    public ItemDefinition? GameModeClass { get; set; }
 
     [NetFieldExport("SpectatorClass", RepLayoutCmdType.Ignore)]
     public uint? SpectatorClass { get; set; }
@@ -94,13 +94,13 @@ public class GameState : INetFieldExportGroup
     public uint? SafeZoneIndicator { get; set; }
 
     [NetFieldExport("MapInfo", RepLayoutCmdType.Ignore)]
-    public ItemDefinition MapInfo { get; set; }
+    public ItemDefinition? MapInfo { get; set; }
 
     [NetFieldExport("GoldenPoiLocationTags", RepLayoutCmdType.Property)]
-    public FGameplayTagContainer GoldenPoiLocationTags { get; set; }
+    public FGameplayTagContainer? GoldenPoiLocationTags { get; set; }
 
     [NetFieldExport("DefaultBattleBus", RepLayoutCmdType.Property)]
-    public ItemDefinition DefaultBattleBus { get; set; }
+    public ItemDefinition? DefaultBattleBus { get; set; }
 
     [NetFieldExport("bReplicatedHasBegunPlay", RepLayoutCmdType.PropertyBool)]
     public bool? bReplicatedHasBegunPlay { get; set; }
@@ -115,7 +115,7 @@ public class GameState : INetFieldExportGroup
     public double? ReplicatedWorldRealTimeSecondsDouble { get; set; }
 
     [NetFieldExport("MatchState", RepLayoutCmdType.Property)]
-    public FName MatchState { get; set; }
+    public FName? MatchState { get; set; }
 
     [NetFieldExport("ElapsedTime", RepLayoutCmdType.PropertyInt)]
     public int? ElapsedTime { get; set; }
@@ -136,7 +136,7 @@ public class GameState : INetFieldExportGroup
     public int? GameFlagData { get; set; }
 
     [NetFieldExport("AdditionalPlaylistLevelsStreamed", RepLayoutCmdType.DynamicArray)]
-    public FName[] AdditionalPlaylistLevelsStreamed { get; set; }
+    public FName[]? AdditionalPlaylistLevelsStreamed { get; set; }
 
     [NetFieldExport("WorldDaysElapsed", RepLayoutCmdType.PropertyInt)]
     public int? WorldDaysElapsed { get; set; }
@@ -145,7 +145,7 @@ public class GameState : INetFieldExportGroup
     public int? GameplayState { get; set; }
 
     [NetFieldExport("GameSessionId", RepLayoutCmdType.PropertyString)]
-    public string GameSessionId { get; set; }
+    public string? GameSessionId { get; set; }
 
     [NetFieldExport("SpawnPointsCap", RepLayoutCmdType.PropertyInt)]
     public int? SpawnPointsCap { get; set; }
@@ -154,7 +154,7 @@ public class GameState : INetFieldExportGroup
     public int? SpawnPointsAllocated { get; set; }
 
     [NetFieldExport("PlayerSharedMaxTrapAttributes", RepLayoutCmdType.DynamicArray)]
-    public float[] PlayerSharedMaxTrapAttributes { get; set; }
+    public float[]? PlayerSharedMaxTrapAttributes { get; set; }
 
     [NetFieldExport("TotalPlayerStructures", RepLayoutCmdType.PropertyInt)]
     public int? TotalPlayerStructures { get; set; }
@@ -220,25 +220,25 @@ public class GameState : INetFieldExportGroup
     public float? EndGameKickPlayerTime { get; set; }
 
     [NetFieldExport("ServerToClientPreloadList", RepLayoutCmdType.Ignore)]
-    public ItemDefinition[] ServerToClientPreloadList { get; set; }
+    public ItemDefinition[]? ServerToClientPreloadList { get; set; }
 
     [NetFieldExport("ClientVehicleClassesToLoad", RepLayoutCmdType.Ignore)]
-    public ItemDefinition[] ClientVehicleClassesToLoad { get; set; }
+    public ItemDefinition[]? ClientVehicleClassesToLoad { get; set; }
 
     [NetFieldExport("bAllowUserPickedCosmeticBattleBus", RepLayoutCmdType.PropertyBool)]
     public bool? bAllowUserPickedCosmeticBattleBus { get; set; }
 
     [NetFieldExport("TeamFlightPaths", RepLayoutCmdType.DynamicArray)]
-    public Aircraft[] TeamFlightPaths { get; set; }
+    public Aircraft[]? TeamFlightPaths { get; set; }
 
     [NetFieldExport("StormCapState", RepLayoutCmdType.Enum)]
     public int? StormCapState { get; set; }
 
     [NetFieldExport("FlightStartLocation", RepLayoutCmdType.PropertyVector100)]
-    public FVector FlightStartLocation { get; set; }
+    public FVector? FlightStartLocation { get; set; }
 
     [NetFieldExport("FlightStartRotation", RepLayoutCmdType.PropertyRotator)]
-    public FRotator FlightStartRotation { get; set; }
+    public FRotator? FlightStartRotation { get; set; }
 
     [NetFieldExport("FlightSpeed", RepLayoutCmdType.PropertyFloat)]
     public float? FlightSpeed { get; set; }
@@ -253,7 +253,7 @@ public class GameState : INetFieldExportGroup
     public float? TimeTillDropEnd { get; set; }
 
     [NetFieldExport("UtcTimeStartedMatch", RepLayoutCmdType.Property)]
-    public FDateTime UtcTimeStartedMatch { get; set; }
+    public FDateTime? UtcTimeStartedMatch { get; set; }
 
     [NetFieldExport("SafeZonePhase", RepLayoutCmdType.PropertyByte)]
     public byte? SafeZonePhase { get; set; }
@@ -262,7 +262,7 @@ public class GameState : INetFieldExportGroup
     public int? GamePhase { get; set; }
 
     [NetFieldExport("Aircrafts", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] Aircrafts { get; set; }
+    public ItemDefinition[]? Aircrafts { get; set; }
 
     [NetFieldExport("bAircraftIsLocked", RepLayoutCmdType.PropertyBool)]
     public bool? bAircraftIsLocked { get; set; }
@@ -271,10 +271,10 @@ public class GameState : INetFieldExportGroup
     public int? LobbyAction { get; set; }
 
     [NetFieldExport("WinningPlayerState", RepLayoutCmdType.Property)]
-    public ActorGuid WinningPlayerState { get; set; }
+    public ActorGuid? WinningPlayerState { get; set; }
 
     [NetFieldExport("WinningPlayerList", RepLayoutCmdType.DynamicArray)]
-    public int[] WinningPlayerList { get; set; }
+    public int[]? WinningPlayerList { get; set; }
 
     [NetFieldExport("WinningTeam", RepLayoutCmdType.PropertyUInt32)]
     public uint? WinningTeam { get; set; }
@@ -301,7 +301,7 @@ public class GameState : INetFieldExportGroup
     public bool? bIsLargeTeamGame { get; set; }
 
     [NetFieldExport("ActiveTeamNums", RepLayoutCmdType.DynamicArray)]
-    public NetworkGUID[] ActiveTeamNums { get; set; }
+    public NetworkGUID[]? ActiveTeamNums { get; set; }
 
     [NetFieldExport("AirCraftBehavior", RepLayoutCmdType.Enum)]
     public int? AirCraftBehavior { get; set; }
@@ -364,16 +364,16 @@ public class GameState : INetFieldExportGroup
     public uint? VolumeManager { get; set; }
 
     [NetFieldExport("TrackedCosmetics", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] TrackedCosmetics { get; set; }
+    public ItemDefinition[]? TrackedCosmetics { get; set; }
 
     [NetFieldExport("VariantUsageByCosmetic", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] VariantUsageByCosmetic { get; set; }
+    public ItemDefinition[]? VariantUsageByCosmetic { get; set; }
 
     [NetFieldExport("PrioritizedCosmeticIndices", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] PrioritizedCosmeticIndices { get; set; }
+    public ItemDefinition[]? PrioritizedCosmeticIndices { get; set; }
 
     [NetFieldExport("Mappings", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] Mappings { get; set; }
+    public ItemDefinition[]? Mappings { get; set; }
 
     [NetFieldExport("PlayersLoaded", RepLayoutCmdType.PropertyFloat)]
     public float PlayersLoaded { get; set; }

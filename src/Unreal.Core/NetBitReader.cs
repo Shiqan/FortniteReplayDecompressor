@@ -7,7 +7,7 @@ namespace Unreal.Core;
 /// A <see cref="BitReader"/> used for reading everything related to RepLayout.
 /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/CoreUObject/Public/UObject/CoreNet.h#L303
 /// </summary>
-public class NetBitReader : BitReader
+public sealed class NetBitReader : BitReader
 {
     public NetBitReader() : base() { }
     public NetBitReader(byte[] input) : base(input) { }
@@ -53,40 +53,44 @@ public class NetBitReader : BitReader
             bRepServerHandle = ReadBit();
         }
 
-        var repMovement = new FRepMovement
-        {
-            bSimulatedPhysicSleep = bSimulatedPhysicSleep,
-            bRepPhysics = bRepPhysics,
-            Location = SerializePropertyQuantizedVector(locationQuantizationLevel),
-            Rotation = rotationQuantizationLevel == RotatorQuantization.ByteComponents ? ReadRotation() : ReadRotationShort(),
-            LinearVelocity = SerializePropertyQuantizedVector(velocityQuantizationLevel)
-        };
+        var location = SerializePropertyQuantizedVector(locationQuantizationLevel);
+        var rotation = rotationQuantizationLevel == RotatorQuantization.ByteComponents ? ReadRotation() : ReadRotationShort();
+        var linearVelocity = SerializePropertyQuantizedVector(velocityQuantizationLevel);
 
-        if (repMovement.bRepPhysics)
-        {
-            repMovement.AngularVelocity = SerializePropertyQuantizedVector(velocityQuantizationLevel);
-        }
+        FVector? angularVelocity = bRepPhysics
+            ? SerializePropertyQuantizedVector(velocityQuantizationLevel)
+            : null;
 
-        if (bRepServerFrame)
-        {
-            repMovement.ServerFrame = ReadIntPacked();
-        }
+        uint serverFrame = bRepServerFrame ? ReadIntPacked() : 0;
+        uint serverPhysicsHandle = bRepServerHandle ? ReadIntPacked() : 0;
 
-        if (bRepServerHandle)
-        {
-            repMovement.ServerPhysicsHandle = ReadIntPacked();
-        }
-
+        bool bRepAcceleration = false;
+        FVector? acceleration = null;
         if (EngineNetworkVersion >= EngineNetworkVersionHistory.RepMoveOptionalAcceleration)
         {
-            repMovement.bRepAcceleration = ReadBit();
-            if (repMovement.bRepAcceleration)
+            bRepAcceleration = ReadBit();
+            if (bRepAcceleration)
             {
-                repMovement.Acceleration = SerializePropertyQuantizedVector(velocityQuantizationLevel);
+                acceleration = SerializePropertyQuantizedVector(velocityQuantizationLevel);
             }
         }
 
-        return repMovement;
+        return new FRepMovement
+        {
+            bSimulatedPhysicSleep = bSimulatedPhysicSleep,
+            bRepPhysics = bRepPhysics,
+            bRepAcceleration = bRepAcceleration,
+            Location = location,
+            Rotation = rotation,
+            LinearVelocity = linearVelocity,
+            AngularVelocity = angularVelocity,
+            Acceleration = acceleration,
+            ServerFrame = serverFrame,
+            ServerPhysicsHandle = serverPhysicsHandle,
+            LocationQuantizationLevel = locationQuantizationLevel,
+            VelocityQuantizationLevel = velocityQuantizationLevel,
+            RotationQuantizationLevel = rotationQuantizationLevel
+        };
     }
 
     /// <summary>

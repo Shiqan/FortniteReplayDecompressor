@@ -6,11 +6,10 @@ namespace Unreal.Core.Models;
 /// <summary>
 /// see https://github.com/EpicGames/UnrealEngine/blob/298e9af268d1982835fc86ca3e6cdb7fb2777a51/Engine/Source/Runtime/Engine/Classes/Engine/EngineTypes.h#L1926
 /// </summary>
-public class FHitResult : IProperty
+public sealed class FHitResult : IProperty
 {
     public FHitResult()
     {
-
     }
 
     public FHitResult(NetBitReader reader)
@@ -53,32 +52,32 @@ public class FHitResult : IProperty
     /// <summary>
     /// The location in world space where the moving shape would end up against the impacted object, if there is a hit. Equal to the point of impact for line tests.
     /// </summary>
-    public FVector Location { get; private set; } //FVector_NetQuantize
+    public FVector? Location { get; private set; } //FVector_NetQuantize
 
     /// <summary>
     /// Location in world space of the actual contact of the trace shape (box, sphere, ray, etc) with the impacted object.
     /// </summary>
-    public FVector ImpactPoint { get; private set; } //FVector_NetQuantize
+    public FVector? ImpactPoint { get; private set; } //FVector_NetQuantize
 
     /// <summary>
     /// Normal of the hit in world space, for the object that was swept. Equal to ImpactNormal for line tests.
     /// </summary>
-    public FVector Normal { get; private set; } //FVector_NetQuantizeNormal
+    public FVector? Normal { get; private set; } //FVector_NetQuantizeNormal
 
     /// <summary>
     /// Normal of the hit in world space, for the object that was hit by the sweep, if any.
     /// </summary>
-    public FVector ImpactNormal { get; private set; } //FVector_NetQuantizeNormal
+    public FVector? ImpactNormal { get; private set; } //FVector_NetQuantizeNormal
 
     /// <summary>
     /// Start location of the trace.
     /// </summary>
-    public FVector TraceStart { get; private set; } //FVector_NetQuantize
+    public FVector? TraceStart { get; private set; } //FVector_NetQuantize
 
     /// <summary>
     /// End location of the trace; this is NOT where the impact occurred (if any), but the furthest point in the attempted sweep.
     /// </summary>
-    public FVector TraceEnd { get; private set; } //FVector_NetQuantize
+    public FVector? TraceEnd { get; private set; } //FVector_NetQuantize
 
     public float PenetrationDepth { get; private set; }
 
@@ -105,12 +104,12 @@ public class FHitResult : IProperty
     /// <summary>
     /// Name of bone we hit (for skeletal meshes).
     /// </summary>
-    public string BoneName { get; private set; }
+    public string? BoneName { get; private set; }
 
     /// <summary>
     /// Name of the _my_ bone which took part in hit event (in case of two skeletal meshes colliding).
     /// </summary>
-    public string MyBoneName { get; private set; }
+    public string? MyBoneName { get; private set; }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/c10022aa46e208b1593dd537c2607784aac158f1/Engine/Source/Runtime/Engine/Private/Collision/Collision.cpp#L42

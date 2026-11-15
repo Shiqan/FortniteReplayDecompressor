@@ -6,17 +6,17 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportClassNetCache("FortTeamPrivateInfo_ClassNetCache", minimalParseMode: ParseMode.Debug)]
-public class FortTeamPrivateInfoCache
+public sealed class FortTeamPrivateInfoCache
 {
     [NetFieldExportRPC("LatentTeamRepData", "/Script/FortniteGame.FortTeamPrivateInfo")]
-    public object LatentTeamRepData { get; set; }
+    public object? LatentTeamRepData { get; set; }
 
     [NetFieldExportRPC("RepData", "/Script/FortniteGame.FortTeamPrivateInfo")]
-    public object RepData { get; set; }
+    public object? RepData { get; set; }
 }
 
 [NetFieldExportGroup("/Script/FortniteGame.FortTeamPrivateInfo", minimalParseMode: ParseMode.Debug)]
-public class FortTeamPrivateInfo : INetFieldExportGroup
+public sealed class FortTeamPrivateInfo : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
     public int? RemoteRole { get; set; }
@@ -25,22 +25,22 @@ public class FortTeamPrivateInfo : INetFieldExportGroup
     public int? Role { get; set; }
 
     [NetFieldExport("Owner", RepLayoutCmdType.PropertyObject)]
-    public ActorGuid Owner { get; set; }
+    public ActorGuid? Owner { get; set; }
 
     [NetFieldExport("Value", RepLayoutCmdType.PropertyFloat)]
     public float? Value { get; set; }
 
     [NetFieldExport("PlayerId", RepLayoutCmdType.PropertyNetId)]
-    public string PlayerId { get; set; }
+    public string? PlayerId { get; set; }
 
     [NetFieldExport("PlayerID", RepLayoutCmdType.PropertyNetId)]
-    public string PlayerID { get; set; }
+    public string? PlayerID { get; set; }
 
     [NetFieldExport("PlayerState", RepLayoutCmdType.Property)]
-    public ActorGuid PlayerState { get; set; }
+    public ActorGuid? PlayerState { get; set; }
 
     [NetFieldExport("LastRepLocation", RepLayoutCmdType.PropertyVector100)]
-    public FVector LastRepLocation { get; set; }
+    public FVector? LastRepLocation { get; set; }
 
     [NetFieldExport("LastRepYaw", RepLayoutCmdType.PropertyFloat)]
     public float? LastRepYaw { get; set; }

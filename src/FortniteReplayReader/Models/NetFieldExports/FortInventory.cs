@@ -6,14 +6,14 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportClassNetCache("FortInventory_ClassNetCache")]
-public class FortInventoryCache
+public sealed class FortInventoryCache
 {
     [NetFieldExportRPC("Inventory", "/Script/FortniteGame.FortInventory")]
-    public FortInventory Inventory { get; set; }
+    public FortInventory? Inventory { get; set; }
 }
 
 [NetFieldExportGroup("/Script/FortniteGame.FortInventory")]
-public class FortInventory : INetFieldExportGroup
+public sealed class FortInventory : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
     public uint? RemoteRole { get; set; }
@@ -28,7 +28,7 @@ public class FortInventory : INetFieldExportGroup
     public int? Count { get; set; }
 
     [NetFieldExport("ItemDefinition", RepLayoutCmdType.Property)]
-    public ItemDefinition ItemDefinition { get; set; }
+    public ItemDefinition? ItemDefinition { get; set; }
 
     [NetFieldExport("OrderIndex", RepLayoutCmdType.PropertyUInt16)]
     public ushort? OrderIndex { get; set; }
@@ -70,7 +70,7 @@ public class FortInventory : INetFieldExportGroup
     public bool? bUpdateStatsOnCollection { get; set; }
 
     [NetFieldExport("StateValues", RepLayoutCmdType.DynamicArray)]
-    public FortItemEntryStateValue[] StateValues { get; set; }
+    public FortItemEntryStateValue[]? StateValues { get; set; }
 
     [NetFieldExport("ParentInventory", RepLayoutCmdType.PropertyObject)]
     public uint? ParentInventory { get; set; }
@@ -82,10 +82,10 @@ public class FortInventory : INetFieldExportGroup
     public uint? WrapOverride { get; set; }
 
     [NetFieldExport("AlterationInstances", RepLayoutCmdType.Ignore)]
-    public DebuggingObject[] AlterationInstances { get; set; }
+    public DebuggingObject[]? AlterationInstances { get; set; }
 
     [NetFieldExport("GenericAttributeValues", RepLayoutCmdType.Ignore)]
-    public DebuggingObject[] GenericAttributeValues { get; set; }
+    public DebuggingObject[]? GenericAttributeValues { get; set; }
 
     [NetFieldExport("ReplayPawn", RepLayoutCmdType.PropertyObject)]
     public uint? ReplayPawn { get; set; }

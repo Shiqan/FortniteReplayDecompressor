@@ -7,5 +7,5 @@ namespace Unreal.Core.Contracts;
 /// </summary>
 public interface IEvent
 {
-    EventInfo Info { get; set; }
+    EventInfo Info { get; }
 }

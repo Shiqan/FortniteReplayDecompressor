@@ -1,18 +1,20 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using FortniteReplayReader.Contracts;
 using FortniteReplayReader.Models;
 using FortniteReplayReader.Models.NetFieldExports;
 using FortniteReplayReader.Models.NetFieldExports.Weapons;
+using Unreal.Core.Models;
 
 namespace FortniteReplayReader;
 
 /// <summary>
 /// Responsible for constructing the <see cref="FortniteReplay"/> out of the received exports.
 /// </summary>
-public class FortniteReplayBuilder
+internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
 {
-    private readonly GameData GameData = new();
-    private readonly MapData MapData = new();
-    private readonly List<KillFeedEntry> KillFeed = new();
+    private GameData _gameData = new();
+    private MapData _mapData = new();
+    private readonly List<KillFeedEntry> _killFeed = [];
 
     private readonly Dictionary<uint, uint> _actorToChannel = new();
     private readonly Dictionary<uint, uint> _channelToActor = new();
@@ -25,7 +27,7 @@ public class FortniteReplayBuilder
 
     private readonly HashSet<uint> _onlySpectatingPlayers = new();
     private readonly Dictionary<uint, PlayerData> _players = new();
-    private readonly Dictionary<int?, TeamData> _teams = new();
+    private readonly Dictionary<int, TeamData> _teams = new();
     private readonly Dictionary<uint, Llama> _llamas = new();
     private readonly Dictionary<int, RebootVan> _rebootVans = new();
     private readonly Dictionary<uint, Models.SupplyDrop> _drops = new();
@@ -34,8 +36,32 @@ public class FortniteReplayBuilder
     private readonly Dictionary<uint, WeaponData> _weapons = new();
     private readonly Dictionary<uint, WeaponData> _unknownWeapons = new();
 
-    private float? ReplicatedWorldTimeSeconds = 0;
-    private double? ReplicatedWorldTimeSecondsDouble = 0;
+    private float? _replicatedWorldTimeSeconds = 0;
+    private double? _replicatedWorldTimeSecondsDouble = 0;
+
+    public void Reset()
+    {
+        _gameData = new GameData();
+        _mapData = new MapData();
+        _killFeed.Clear();
+
+        _actorToChannel.Clear();
+        _channelToActor.Clear();
+        _pawnChannelToStateChannel.Clear();
+        _queuedPlayerPawns.Clear();
+        _onlySpectatingPlayers.Clear();
+        _players.Clear();
+        _teams.Clear();
+        _llamas.Clear();
+        _rebootVans.Clear();
+        _drops.Clear();
+        _inventories.Clear();
+        _weapons.Clear();
+        _unknownWeapons.Clear();
+
+        _replicatedWorldTimeSeconds = 0;
+        _replicatedWorldTimeSecondsDouble = 0;
+    }
 
     public void AddActorChannel(uint channelIndex, uint guid)
     {
@@ -52,95 +78,98 @@ public class FortniteReplayBuilder
     /// <summary>
     /// Once a replay is fully parsed, add the data build over time to the replay.
     /// </summary>
-    /// <param name="replay"></param>
-    /// <returns>FortniteReplay</returns>
     public FortniteReplay Build(FortniteReplay replay)
     {
+        ArgumentNullException.ThrowIfNull(replay);
+
         UpdateTeamData();
-        replay.GameData = GameData;
-        replay.MapData = MapData;
-        replay.KillFeed = KillFeed;
+        replay.GameData = _gameData;
+        replay.MapData = _mapData;
+        replay.KillFeed = _killFeed;
         replay.TeamData = _teams.Values;
         replay.PlayerData = _players.Values;
         return replay;
     }
 
-    private bool TryGetPlayerDataFromActor(uint guid, [NotNullWhen(returnValue: true)] out PlayerData? playerData)
+    private bool TryGetPlayerDataFromActor(uint guid, [NotNullWhen(true)] out PlayerData? playerData)
     {
-        if (_actorToChannel.TryGetValue(guid, out var pawnChannel))
+        if (_actorToChannel.TryGetValue(guid, out var pawnChannel)
+            && _pawnChannelToStateChannel.TryGetValue(pawnChannel, out var stateChannel))
         {
-            if (_pawnChannelToStateChannel.TryGetValue(pawnChannel, out var stateChannel))
-            {
-                return _players.TryGetValue(stateChannel, out playerData);
-            }
+            return _players.TryGetValue(stateChannel, out playerData);
         }
+
         playerData = null;
         return false;
     }
 
-    private bool TryGetPlayerDataFromPawn(uint pawn, [NotNullWhen(returnValue: true)] out PlayerData? playerData)
+    private bool TryGetPlayerDataFromPawn(uint pawn, [NotNullWhen(true)] out PlayerData? playerData)
     {
         if (_pawnChannelToStateChannel.TryGetValue(pawn, out var stateChannel))
         {
             return _players.TryGetValue(stateChannel, out playerData);
         }
+
         playerData = null;
         return false;
     }
 
     private void HandleQueuedPlayerPawns(uint stateChannelIndex)
     {
-        if (_channelToActor.TryGetValue(stateChannelIndex, out var actorId))
+        if (_channelToActor.TryGetValue(stateChannelIndex, out var actorId)
+            && _queuedPlayerPawns.Remove(actorId, out var playerPawns))
         {
-            if (_queuedPlayerPawns.Remove(actorId, out var playerPawns))
+            foreach (var playerPawn in playerPawns)
             {
-                foreach (var playerPawn in playerPawns)
-                {
-                    UpdatePlayerPawn(playerPawn.ChannelId, playerPawn.PlayerPawn);
-                }
+                UpdatePlayerPawn(playerPawn.ChannelId, playerPawn.PlayerPawn);
             }
         }
     }
 
     public void UpdateGameState(GameState state)
     {
-        GameData.GameSessionId ??= state?.GameSessionId;
-        GameData.UtcTimeStartedMatch ??= state.UtcTimeStartedMatch?.Time;
-        GameData.MatchEndTime ??= state.EndGameStartTime;
-        GameData.MapInfo ??= state.MapInfo?.Name;
+        if (state is null)
+        {
+            return;
+        }
 
-        GameData.IsLargeTeamGame ??= state.bIsLargeTeamGame;
-        GameData.TournamentRound ??= state.EventTournamentRound;
+        _gameData.GameSessionId ??= state.GameSessionId;
+        _gameData.UtcTimeStartedMatch ??= state.UtcTimeStartedMatch?.Time;
+        _gameData.MatchEndTime ??= state.EndGameStartTime;
+        _gameData.MapInfo ??= state.MapInfo?.Name;
 
-        GameData.AdditionalPlaylistLevels ??= state.AdditionalPlaylistLevelsStreamed?.Select(i => i.Name);
+        _gameData.IsLargeTeamGame ??= state.bIsLargeTeamGame;
+        _gameData.TournamentRound ??= state.EventTournamentRound;
 
-        GameData.MaxPlayers ??= state.TeamCount;
-        GameData.TeamSize ??= state.TeamSize;
-        GameData.TeamSize ??= state.ActiveTeamNums?.Length;
-        GameData.TotalBots = state.PlayerBotsLeft > GameData.TotalBots ? state.PlayerBotsLeft : GameData.TotalBots;
+        _gameData.AdditionalPlaylistLevels ??= state.AdditionalPlaylistLevelsStreamed?.Select(i => i.Name);
 
-        GameData.TotalPlayerStructures ??= state.TotalPlayerStructures;
+        _gameData.MaxPlayers ??= state.TeamCount;
+        _gameData.TeamSize ??= state.TeamSize;
+        _gameData.TeamSize ??= state.ActiveTeamNums?.Length;
+        _gameData.TotalBots = state.PlayerBotsLeft > _gameData.TotalBots ? state.PlayerBotsLeft : _gameData.TotalBots;
 
-        GameData.AircraftStartTime ??= state.AircraftStartTime;
-        GameData.SafeZonesStartTime ??= state.SafeZonesStartTime;
+        _gameData.TotalPlayerStructures ??= state.TotalPlayerStructures;
 
-        MapData.BattleBusFlightPaths ??= state.TeamFlightPaths?.Select(i => new BattleBus(i) { Skin = state.DefaultBattleBus?.Name });
+        _gameData.AircraftStartTime ??= state.AircraftStartTime;
+        _gameData.SafeZonesStartTime ??= state.SafeZonesStartTime;
+
+        _mapData.BattleBusFlightPaths ??= state.TeamFlightPaths?.Select(i => new BattleBus(i) { Skin = state.DefaultBattleBus?.Name });
 
         if (state.ReplicatedWorldTimeSeconds != null)
         {
-            ReplicatedWorldTimeSeconds = state.ReplicatedWorldTimeSeconds;
+            _replicatedWorldTimeSeconds = state.ReplicatedWorldTimeSeconds;
         }
 
         if (state.ReplicatedWorldTimeSecondsDouble != null)
         {
-            ReplicatedWorldTimeSecondsDouble = state.ReplicatedWorldTimeSecondsDouble;
+            _replicatedWorldTimeSecondsDouble = state.ReplicatedWorldTimeSecondsDouble;
         }
 
-        GameData.WinningPlayerIds ??= state.WinningPlayerList;
-        GameData.WinningTeam ??= state.WinningTeam;
-        if (GameData.RecorderId is null && state.RecorderPlayerState?.Value is { } recorderId)
+        _gameData.WinningPlayerIds ??= state.WinningPlayerList;
+        _gameData.WinningTeam ??= state.WinningTeam;
+        if (_gameData.RecorderId is null && state.RecorderPlayerState?.Value is { } recorderId)
         {
-            GameData.RecorderId = recorderId;
+            _gameData.RecorderId = recorderId;
 
             // The recorder's player state can be read before the game state names it.
             foreach (KeyValuePair<uint, PlayerData> player in _players)
@@ -161,38 +190,39 @@ public class FortniteReplayBuilder
         }
     }
 
-    public void UpdatePlaylistInfo(PlaylistInfo playlist) => GameData.CurrentPlaylist ??= playlist.Name;
+    public void UpdatePlaylistInfo(PlaylistInfo playlist) => _gameData.CurrentPlaylist ??= playlist.Name;
 
-    public void UpdateGameplayModifiers(ActiveGameplayModifier modifier) => GameData.ActiveGameplayModifiers.Add(modifier.ModifierDef?.Name);
+    public void UpdateGameplayModifiers(ActiveGameplayModifier modifier) => _gameData.AddGameplayModifier(modifier.ModifierDef?.Name);
 
     public void UpdateTeamData()
     {
+        _teams.Clear();
+
         foreach (var playerData in _players.Values)
         {
-            if (playerData?.TeamIndex == null)
+            if (playerData.TeamIndex is not { } teamIndex)
             {
                 continue;
             }
 
-            if (!_teams.TryGetValue(playerData.TeamIndex, out var teamData))
+            if (!_teams.TryGetValue(teamIndex, out var teamData))
             {
-                _teams[playerData.TeamIndex] = new TeamData()
+                teamData = new TeamData
                 {
-                    TeamIndex = playerData.TeamIndex,
-                    PlayerIds = new List<int?>() { playerData.Id },
-                    PlayerNames = new List<string?>() { playerData.PlayerName ?? playerData.PlayerId },
+                    TeamIndex = teamIndex,
                     Placement = playerData.Placement,
                     PartyOwnerId = playerData.IsPartyLeader ? playerData.Id : null,
                     TeamKills = playerData.TeamKills
                 };
+                teamData.AddPlayer(playerData.Id, playerData.PlayerName ?? playerData.PlayerId);
+                _teams[teamIndex] = teamData;
                 continue;
             }
 
             teamData.Placement ??= playerData.Placement;
             teamData.TeamKills ??= playerData.TeamKills;
+            teamData.AddPlayer(playerData.Id, playerData.PlayerName ?? playerData.PlayerId);
 
-            teamData.PlayerIds.Add(playerData.Id);
-            teamData.PlayerNames.Add(playerData.PlayerName ?? playerData.PlayerId);
             if (playerData.IsPartyLeader)
             {
                 teamData.PartyOwnerId = playerData.Id;
@@ -215,16 +245,17 @@ public class FortniteReplayBuilder
 
         var isNewPlayer = !_players.TryGetValue(channelIndex, out var playerData);
 
-        if (isNewPlayer)
+        if (isNewPlayer || playerData is null)
         {
             playerData = new PlayerData(state);
 
-            if (_channelToActor.TryGetValue(channelIndex, out var actorId) && actorId == GameData.RecorderId)
+            if (_channelToActor.TryGetValue(channelIndex, out var actorId) && actorId == _gameData.RecorderId)
             {
                 playerData.IsReplayOwner = true;
             }
 
             _players[channelIndex] = playerData;
+            isNewPlayer = true;
         }
 
         if (state.RebootCounter > 0 && state.RebootCounter > playerData.RebootCounter)
@@ -234,7 +265,7 @@ public class FortniteReplayBuilder
 
         if (state.RebootCounter > 0 || state.bDBNO != null || state.DeathCause != null || state.DeathLocation != null)
         {
-            UpdateKillFeed(channelIndex, playerData, state);
+            UpdateKillFeed(playerData, state);
         }
 
         if (state.TeamIndex > 0)
@@ -255,13 +286,12 @@ public class FortniteReplayBuilder
 
         if (state.DeathTags != null)
         {
-            playerData.DeathTime = ReplicatedWorldTimeSeconds;
-            playerData.DeathTimeDouble = ReplicatedWorldTimeSecondsDouble;
+            playerData.DeathTime = _replicatedWorldTimeSeconds;
+            playerData.DeathTimeDouble = _replicatedWorldTimeSecondsDouble;
         }
 
         playerData.Cosmetics.Parts ??= state.Parts?.Name;
         playerData.Cosmetics.VariantRequiredCharacterParts ??= state.VariantRequiredCharacterParts?.Select(i => i.Name);
-
 
         if (isNewPlayer)
         {
@@ -269,50 +299,38 @@ public class FortniteReplayBuilder
         }
     }
 
-    public void UpdateKillFeed(uint channelIndex, PlayerData data, FortPlayerState state)
+    public void UpdateKillFeed(PlayerData data, FortPlayerState state)
     {
-        var entry = new KillFeedEntry()
+        var entry = new KillFeedEntry
         {
-            ReplicatedWorldTimeSeconds = ReplicatedWorldTimeSeconds,
-            ReplicatedWorldTimeSecondsDouble = ReplicatedWorldTimeSecondsDouble,
+            ReplicatedWorldTimeSeconds = _replicatedWorldTimeSeconds,
+            ReplicatedWorldTimeSecondsDouble = _replicatedWorldTimeSecondsDouble,
+            PlayerId = data.Id,
+            PlayerName = data.PlayerId,
+            PlayerIsBot = data.IsBot,
+            IsRevived = state.RebootCounter != null,
+            IsDowned = state.bDBNO == true,
+            Distance = state.Distance,
+            DeathCause = state.DeathCause,
+            DeathLocation = state.DeathLocation,
+            DeathCircumstance = state.DeathCircumstance,
+            DeathTags = state.DeathTags?.Tags?.Select(i => i.TagName)
         };
 
-        if (state.RebootCounter != null)
+        if (_actorToChannel.TryGetValue(state.FinisherOrDowner.GetValueOrDefault(), out var actorChannelIndex)
+            && _players.TryGetValue(actorChannelIndex, out var finisherOrDownerData))
         {
-            entry.IsRevived = true;
+            entry.FinisherOrDowner = finisherOrDownerData.Id;
+            entry.FinisherOrDownerName = finisherOrDownerData.PlayerId;
+            entry.FinisherOrDownerIsBot = finisherOrDownerData.IsBot;
         }
 
-        if (state.bDBNO == true)
-        {
-            entry.IsDowned = true;
-        }
-
-        if (_actorToChannel.TryGetValue(state.FinisherOrDowner.GetValueOrDefault(), out var actorChannelIndex))
-        {
-            if (_players.TryGetValue(actorChannelIndex, out var finisherOrDownerData))
-            {
-                entry.FinisherOrDowner = finisherOrDownerData.Id;
-                entry.FinisherOrDownerName = finisherOrDownerData.PlayerId;
-                entry.FinisherOrDownerIsBot = finisherOrDownerData.IsBot;
-            }
-        }
-
-        entry.PlayerId = data.Id;
-        entry.PlayerName = data.PlayerId;
-        entry.PlayerIsBot = data.IsBot;
-
-        entry.Distance ??= state.Distance;
-        entry.DeathCause ??= state.DeathCause;
-        entry.DeathLocation ??= state.DeathLocation;
-        entry.DeathCircumstance ??= state.DeathCircumstance;
-        entry.DeathTags ??= state.DeathTags?.Tags?.Select(i => i.TagName);
-
-        KillFeed.Add(entry);
+        _killFeed.Add(entry);
     }
 
     public void UpdatePlayerPawn(uint channelIndex, PlayerPawn pawn)
     {
-        PlayerData playerState;
+        PlayerData? playerState;
 
         if (pawn.PlayerState.HasValue)
         {
@@ -326,28 +344,19 @@ public class FortniteReplayBuilder
             {
                 if (!_queuedPlayerPawns.TryGetValue(actorId, out var playerPawns))
                 {
-                    playerPawns = new List<QueuedPlayerPawn>();
+                    playerPawns = [];
                     _queuedPlayerPawns[actorId] = playerPawns;
                 }
 
-                playerPawns.Add(new QueuedPlayerPawn
-                {
-                    ChannelId = channelIndex,
-                    PlayerPawn = pawn
-                });
-
+                playerPawns.Add(new QueuedPlayerPawn(channelIndex, pawn));
                 return;
             }
 
             playerState = _players[stateChannelIndex];
-
         }
-        else
+        else if (!TryGetPlayerDataFromPawn(channelIndex, out playerState))
         {
-            if (!TryGetPlayerDataFromPawn(channelIndex, out playerState))
-            {
-                return;
-            }
+            return;
         }
 
         playerState.Cosmetics.Character ??= pawn.Character?.Name;
@@ -371,11 +380,11 @@ public class FortniteReplayBuilder
 
         if (pawn.ReplicatedMovement != null)
         {
-            var newLocation = new PlayerMovement
+            playerState.AddLocation(new PlayerMovement
             {
                 ReplicatedMovement = pawn.ReplicatedMovement,
-                ReplicatedWorldTimeSeconds = ReplicatedWorldTimeSeconds,
-                ReplicatedWorldTimeSecondsDouble = ReplicatedWorldTimeSecondsDouble,
+                ReplicatedWorldTimeSeconds = _replicatedWorldTimeSeconds,
+                ReplicatedWorldTimeSecondsDouble = _replicatedWorldTimeSecondsDouble,
                 LastUpdateTime = pawn.ReplayLastTransformUpdateTimeStamp,
                 bIsCrouched = pawn.bIsCrouched,
                 bIsInAnyStorm = pawn.bIsInAnyStorm,
@@ -394,10 +403,8 @@ public class FortniteReplayBuilder
                 bIsParachuteForcedOpen = pawn.bIsParachuteForcedOpen,
                 bIsDBNO = pawn.bIsDBNO,
                 bIsInWaterVolume = pawn.bIsInWaterVolume,
-            };
-            playerState.Locations.Add(newLocation);
+            });
         }
-
     }
 
     public void UpdateInventory(uint channelIndex, FortInventory fortInventory)
@@ -411,7 +418,7 @@ public class FortniteReplayBuilder
                 return;
             }
 
-            inventory = new Inventory()
+            inventory = new Inventory
             {
                 Id = channelIndex,
                 ReplayPawn = fortInventory.ReplayPawn
@@ -424,14 +431,12 @@ public class FortniteReplayBuilder
             inventory.ReplayPawn = fortInventory.ReplayPawn;
         }
 
-        if (!inventory.PlayerId.HasValue)
+        if (!inventory.PlayerId.HasValue
+            && TryGetPlayerDataFromActor(inventory.ReplayPawn.GetValueOrDefault(), out var playerData))
         {
-            if (TryGetPlayerDataFromActor(inventory.ReplayPawn.GetValueOrDefault(), out var playerData))
-            {
-                inventory.PlayerId = playerData.Id;
-                inventory.PlayerName = playerData.PlayerId;
-                playerData.InventoryId = inventory.Id;
-            }
+            inventory.PlayerId = playerData.Id;
+            inventory.PlayerName = playerData.PlayerId;
+            playerData.InventoryId = inventory.Id;
         }
 
         if (!fortInventory.A.HasValue)
@@ -439,7 +444,7 @@ public class FortniteReplayBuilder
             return;
         }
 
-        var inventoryItem = new InventoryItem()
+        inventory.AddItem(new InventoryItem
         {
             Count = fortInventory.Count,
             ItemDefinition = fortInventory.ItemDefinition?.Name,
@@ -451,8 +456,7 @@ public class FortniteReplayBuilder
             B = fortInventory.B,
             C = fortInventory.C,
             D = fortInventory.D
-        };
-        inventory.Items.Add(inventoryItem);
+        });
     }
 
     public void UpdateWeapon(uint channelIndex, BaseWeapon weapon)
@@ -489,7 +493,7 @@ public class FortniteReplayBuilder
             return;
         }
 
-        MapData.SafeZones.Add(new SafeZone(safeZone));
+        _mapData.AddSafeZone(new SafeZone(safeZone));
     }
 
     public void UpdateLlama(uint channelIndex, SupplyDropLlama supplyDropLlama)
@@ -497,7 +501,7 @@ public class FortniteReplayBuilder
         if (!_llamas.TryGetValue(channelIndex, out var llama))
         {
             llama = new Llama(channelIndex, supplyDropLlama);
-            MapData.Llamas.Add(llama);
+            _mapData.AddLlama(llama);
             _llamas.Add(channelIndex, llama);
             return;
         }
@@ -507,8 +511,8 @@ public class FortniteReplayBuilder
         if (supplyDropLlama.Looted)
         {
             llama.Looted = true;
-            llama.LootedTime = ReplicatedWorldTimeSeconds;
-            llama.LootedTimeDouble = ReplicatedWorldTimeSecondsDouble;
+            llama.LootedTime = _replicatedWorldTimeSeconds;
+            llama.LootedTimeDouble = _replicatedWorldTimeSecondsDouble;
         }
 
         if (supplyDropLlama.bHasSpawnedPickups)
@@ -522,7 +526,7 @@ public class FortniteReplayBuilder
         if (!_drops.TryGetValue(channelIndex, out var drop))
         {
             drop = new Models.SupplyDrop(channelIndex, supplyDrop);
-            MapData.SupplyDrops.Add(drop);
+            _mapData.AddSupplyDrop(drop);
             _drops.Add(channelIndex, drop);
             return;
         }
@@ -530,16 +534,15 @@ public class FortniteReplayBuilder
         if (supplyDrop.Opened)
         {
             drop.Looted = true;
-            drop.LootedTime = ReplicatedWorldTimeSeconds;
-            drop.LootedTimeDouble = ReplicatedWorldTimeSecondsDouble;
+            drop.LootedTime = _replicatedWorldTimeSeconds;
+            drop.LootedTimeDouble = _replicatedWorldTimeSecondsDouble;
         }
 
         if (supplyDrop.BalloonPopped)
         {
             drop.BalloonPopped = true;
-            drop.BalloonPoppedTime = ReplicatedWorldTimeSeconds;
-            drop.BalloonPoppedTimeDouble = ReplicatedWorldTimeSecondsDouble;
-
+            drop.BalloonPoppedTime = _replicatedWorldTimeSeconds;
+            drop.BalloonPoppedTimeDouble = _replicatedWorldTimeSecondsDouble;
         }
 
         if (supplyDrop.bHasSpawnedPickups)
@@ -555,34 +558,21 @@ public class FortniteReplayBuilder
 
     public void UpdateRebootVan(uint channelIndex, SpawnMachineRepData spawnMachine)
     {
-        if (!_rebootVans.TryGetValue(spawnMachine.SpawnMachineRepDataHandle, out var rebootVan))
+        if (!_rebootVans.ContainsKey(spawnMachine.SpawnMachineRepDataHandle))
         {
-            rebootVan = new RebootVan(spawnMachine);
-            MapData.RebootVans.Add(rebootVan);
+            var rebootVan = new RebootVan(spawnMachine);
+            _mapData.AddRebootVan(rebootVan);
             _rebootVans.Add(spawnMachine.SpawnMachineRepDataHandle, rebootVan);
-            return;
         }
     }
 
-    //public void UpdateExplosion(BroadcastExplosion explosion)
-    //{
-    //    // ¯\_(ツ)_/¯
-    //}
-
     public void UpdatePoiManager(FortPoiManager poiManager)
     {
-        MapData.GridCountX ??= poiManager.GridCountX;
-        MapData.GridCountY ??= poiManager.GridCountY;
-        MapData.WorldGridStart ??= poiManager.WorldGridStart;
-        MapData.WorldGridEnd ??= poiManager.WorldGridEnd;
-        MapData.WorldGridSpacing ??= poiManager.WorldGridSpacing;
-        MapData.WorldGridTotalSize ??= poiManager.WorldGridTotalSize;
-
-        // ignore PoiTagContainerTable since it is just a list of all POI...
+        _mapData.GridCountX ??= poiManager.GridCountX;
+        _mapData.GridCountY ??= poiManager.GridCountY;
+        _mapData.WorldGridStart ??= poiManager.WorldGridStart;
+        _mapData.WorldGridEnd ??= poiManager.WorldGridEnd;
+        _mapData.WorldGridSpacing ??= poiManager.WorldGridSpacing;
+        _mapData.WorldGridTotalSize ??= poiManager.WorldGridTotalSize;
     }
-
-    //public void UpdateGameplayCue(uint channelIndex, GameplayCue gameplayCue)
-    //{
-    //    // ¯\_(ツ)_/¯
-    //}
 }

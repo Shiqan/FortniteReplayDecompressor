@@ -1,7 +1,8 @@
 ﻿namespace Unreal.Core.Exceptions;
 
-public class UnknownEventException : Exception
+public sealed class UnknownEventException : Exception
 {
     public UnknownEventException() : base() { }
-    public UnknownEventException(string msg) : base(msg) { }
+    public UnknownEventException(string message) : base(message) { }
+    public UnknownEventException(string message, Exception innerException) : base(message, innerException) { }
 }

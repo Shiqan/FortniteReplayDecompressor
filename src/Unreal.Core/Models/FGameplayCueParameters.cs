@@ -23,10 +23,10 @@ public enum RepFlag
 /// <summary>
 /// Metadata about a gameplay cue execution
 /// </summary>
-public class FGameplayCueParameters : IProperty
+public sealed class FGameplayCueParameters : IProperty
 {
     /// <summary>
-    /// Magnitude of source gameplay effect, normalzed from 0-1. Use this for "how strong is the gameplay effect" (0=min, 1=,max) 
+    /// Magnitude of source gameplay effect, normalzed from 0-1. Use this for "how strong is the gameplay effect" (0=min, 1=,max)
     /// </summary>
     public float NormalizedMagnitude { get; private set; }
 
@@ -39,37 +39,37 @@ public class FGameplayCueParameters : IProperty
     /// Effect context, contains information about hit result, etc
     /// </summary>
     //public FGameplayEffectContextHandle EffectContext { get; private set; }
-    public object EffectContext { get; private set; }
+    public object? EffectContext { get; private set; }
 
     /// <summary>
     /// The tag name that matched this specific gameplay cue handler
     /// </summary>
-    public FGameplayTag MatchedTagName { get; private set; }
+    public FGameplayTag? MatchedTagName { get; private set; }
 
     /// <summary>
     /// The original tag of the gameplay cue
     /// </summary>
-    public FGameplayTag OriginalTag { get; private set; }
+    public FGameplayTag? OriginalTag { get; private set; }
 
     /// <summary>
     /// The aggregated source tags taken from the effect spec
     /// </summary>
-    public FGameplayTagContainer AggregatedSourceTags { get; private set; } = new FGameplayTagContainer();
+    public FGameplayTagContainer AggregatedSourceTags { get; private set; } = new();
 
     /// <summary>
     /// The aggregated target tags taken from the effect spec
     /// </summary>
-    public FGameplayTagContainer AggregatedTargetTags { get; private set; } = new FGameplayTagContainer();
+    public FGameplayTagContainer AggregatedTargetTags { get; private set; } = new();
 
     /// <summary>
     /// Location cue took place at
     /// </summary>
-    public FVector Location { get; private set; }
+    public FVector? Location { get; private set; }
 
     /// <summary>
     /// Normal of impact that caused cue
     /// </summary>
-    public FVector Normal { get; private set; }
+    public FVector? Normal { get; private set; }
 
     /// <summary>
     /// Instigator actor, the actor that owns the ability system component

@@ -1,11 +1,6 @@
 ﻿namespace Unreal.Core.Models;
 
 /// <summary>
-/// see 
+/// Metadata describing a streamed replay data chunk.
 /// </summary>
-public class ReplayDataInfo
-{
-    public uint Start { get; set; }
-    public uint End { get; set; }
-    public int Length { get; set; }
-}
+public readonly record struct ReplayDataInfo(uint Start, uint End, int Length);

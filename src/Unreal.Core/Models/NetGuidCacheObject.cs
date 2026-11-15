@@ -1,22 +1,20 @@
 ﻿namespace Unreal.Core.Models;
 
 /// <summary>
-/// 
+/// Represents an entry in the Unreal network GUID cache.
 /// </summary>
-public class NetGuidCacheObject
+public sealed record NetGuidCacheObject
 {
-    //public UObject Obj { get; private set; } = new UObject();
+    public NetworkGUID OuterGuid { get; init; } = new();
+    public string PathName { get; init; } = string.Empty;
+    public uint NetworkChecksum { get; init; }
+    public double ReadOnlyTimestamp { get; init; }
+    public byte Flags { get; init; }
+    public bool IsBroken { get; init; }
+    public bool IsPending { get; init; }
 
-    public NetworkGUID OuterGuid { get; set; }
-    public string PathName { get; set; }
-    public uint NetworkChecksum { get; set; }
-    public double ReadOnlyTimestamp { get; set; }
-    public byte Flags { get; set; }
-    public bool IsBroken { get; set; }
-    public bool IsPending { get; set; }
-
-    public bool NoLoad => (Flags & (1 << 0)) > 0 ? true : false;
-    public bool IgnoreWhenMissing => (Flags & (1 << 1)) > 0 ? true : false;
+    public bool NoLoad => (Flags & (1 << 0)) > 0;
+    public bool IgnoreWhenMissing => (Flags & (1 << 1)) > 0;
 
     public override string ToString() => PathName;
 }

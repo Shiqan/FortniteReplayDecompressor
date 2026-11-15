@@ -2,9 +2,9 @@
 
 namespace Unreal.Core.Models;
 
-public class FName : IProperty
+public sealed class FName : IProperty
 {
-    public string Name { get; private set; }
+    public string? Name { get; private set; }
 
     public void Serialize(NetBitReader reader) => Name = reader.SerializePropertyName();
 }

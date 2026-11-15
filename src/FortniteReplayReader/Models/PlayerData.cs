@@ -3,10 +3,14 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class PlayerData
+public sealed class PlayerData
 {
+    private readonly List<PlayerMovement> _locations = [];
+
     public PlayerData(FortPlayerState playerState)
     {
+        ArgumentNullException.ThrowIfNull(playerState);
+
         Id = playerState.PlayerId is null ? playerState.PlayerID : (int?)playerState.PlayerId;
         EpicId = playerState.UniqueId ?? playerState.UniqueID;
         BotId = playerState.BotUniqueId;
@@ -26,7 +30,7 @@ public class PlayerData
         IsUsingAnonymousMode = playerState.bUsingAnonymousMode;
         IsUsingStreamerMode = playerState.bUsingStreamerMode;
 
-        Cosmetics = new Cosmetics()
+        Cosmetics = new Cosmetics
         {
             CharacterBodyType = playerState.CharacterBodyType,
             HeroType = playerState.HeroType?.Name,
@@ -34,100 +38,100 @@ public class PlayerData
         };
     }
 
-    public int? Id { get; set; }
-    public string? PlayerId => (IsBot == true) ? BotId : EpicId ?? PlatformUniqueNetId;
-    public string? EpicId { get; set; }
-    public string? PlatformUniqueNetId { get; set; }
-    public string? BotId { get; set; }
-    public bool IsBot { get; set; }
-    public string? PlayerName { get; set; }
-    public string? PlayerNameCustomOverride { get; set; }
-    public string? StreamerModeName { get; set; }
-    public string Platform { get; set; }
-    public int? Level { get; set; }
-    public uint? SeasonLevelUIDisplay { get; set; }
+    public int? Id { get; init; }
+    public string? PlayerId => IsBot ? BotId : EpicId ?? PlatformUniqueNetId;
+    public string? EpicId { get; init; }
+    public string? PlatformUniqueNetId { get; init; }
+    public string? BotId { get; init; }
+    public bool IsBot { get; init; }
+    public string? PlayerName { get; internal set; }
+    public string? PlayerNameCustomOverride { get; init; }
+    public string? StreamerModeName { get; init; }
+    public string? Platform { get; init; }
+    public int? Level { get; init; }
+    public uint? SeasonLevelUIDisplay { get; init; }
 
-    public uint? InventoryId { get; set; }
+    public uint? InventoryId { get; internal set; }
 
-    public int? PlayerNumber { get; set; }
-    public int? TeamIndex { get; set; }
-    public bool IsPartyLeader { get; set; }
-    public bool IsReplayOwner { get; set; }
-    public bool? IsGameSessionOwner { get; set; }
-    public bool? HasFinishedLoading { get; set; }
-    public bool? HasStartedPlaying { get; set; }
-    public bool? HasThankedBusDriver { get; set; }
-    public bool? IsUsingStreamerMode { get; set; }
-    public bool? IsUsingAnonymousMode { get; set; }
+    public int? PlayerNumber { get; init; }
+    public int? TeamIndex { get; internal set; }
+    public bool IsPartyLeader { get; init; }
+    public bool IsReplayOwner { get; internal set; }
+    public bool? IsGameSessionOwner { get; init; }
+    public bool? HasFinishedLoading { get; init; }
+    public bool? HasStartedPlaying { get; init; }
+    public bool? HasThankedBusDriver { get; internal set; }
+    public bool? IsUsingStreamerMode { get; init; }
+    public bool? IsUsingAnonymousMode { get; init; }
     public bool? Disconnected { get; internal set; }
 
-    public uint? RebootCounter { get; set; }
-    public int? Placement { get; set; }
-    public uint? Kills { get; set; }
-    public uint? TeamKills { get; set; }
-    public int? DeathCause { get; set; }
-    public int? DeathCircumstance { get; set; }
-    public IEnumerable<string>? DeathTags { get; set; }
-    public FVector? DeathLocation { get; set; }
-    public float? DeathTime { get; set; }
-    public double? DeathTimeDouble { get; set; }
-    public Cosmetics Cosmetics { get; set; }
+    public uint? RebootCounter { get; internal set; }
+    public int? Placement { get; internal set; }
+    public uint? Kills { get; internal set; }
+    public uint? TeamKills { get; internal set; }
+    public int? DeathCause { get; internal set; }
+    public int? DeathCircumstance { get; internal set; }
+    public IEnumerable<string?>? DeathTags { get; internal set; }
+    public FVector? DeathLocation { get; internal set; }
+    public float? DeathTime { get; internal set; }
+    public double? DeathTimeDouble { get; internal set; }
+    public Cosmetics Cosmetics { get; }
     public uint? CurrentWeapon { get; internal set; }
 
-    public IList<PlayerMovement> Locations { get; set; } = new List<PlayerMovement>();
+    public IReadOnlyList<PlayerMovement> Locations => _locations;
+
+    internal void AddLocation(PlayerMovement movement) => _locations.Add(movement);
 }
 
-public class Cosmetics
+public sealed class Cosmetics
 {
-    public int? CharacterGender { get; set; }
-    public int? CharacterBodyType { get; set; }
-    public string? Parts { get; set; }
-    public IEnumerable<string> VariantRequiredCharacterParts { get; set; }
-    public string? HeroType { get; set; }
-    public string? BannerIconId { get; set; }
-    public string? BannerColorId { get; set; }
-    public IEnumerable<string> ItemWraps { get; set; }
-    public string SkyDiveContrail { get; set; }
-    public string Glider { get; set; }
-    public string Pickaxe { get; set; }
-    public bool? IsDefaultCharacter { get; set; }
-    public string Character { get; set; }
-    public string Backpack { get; set; }
-    public string LoadingScreen { get; set; }
-    public IEnumerable<string> Dances { get; set; }
-    public string MusicPack { get; set; }
-    public string PetSkin { get; set; }
+    public int? CharacterGender { get; init; }
+    public int? CharacterBodyType { get; init; }
+    public string? Parts { get; internal set; }
+    public IEnumerable<string?>? VariantRequiredCharacterParts { get; internal set; }
+    public string? HeroType { get; init; }
+    public string? BannerIconId { get; internal set; }
+    public string? BannerColorId { get; internal set; }
+    public IEnumerable<string?>? ItemWraps { get; internal set; }
+    public string? SkyDiveContrail { get; internal set; }
+    public string? Glider { get; internal set; }
+    public string? Pickaxe { get; internal set; }
+    public bool? IsDefaultCharacter { get; internal set; }
+    public string? Character { get; internal set; }
+    public string? Backpack { get; internal set; }
+    public string? LoadingScreen { get; internal set; }
+    public IEnumerable<string?>? Dances { get; internal set; }
+    public string? MusicPack { get; internal set; }
+    public string? PetSkin { get; internal set; }
 }
 
-public class PlayerMovement
+public sealed record PlayerMovement
 {
-    public FRepMovement? ReplicatedMovement { get; set; }
-    public float? ReplicatedWorldTimeSeconds { get; set; }
+    public FRepMovement? ReplicatedMovement { get; init; }
+    public float? ReplicatedWorldTimeSeconds { get; init; }
+    public double? ReplicatedWorldTimeSecondsDouble { get; init; }
+    public float? LastUpdateTime { get; init; }
 
-    public double? ReplicatedWorldTimeSecondsDouble { get; set; }
+    public bool? bIsCrouched { get; init; }
+    public bool? bIsSprinting { get; init; }
+    public bool? bIsJumping { get; init; }
+    public bool? bIsSlopeSliding { get; init; }
 
-    public float? LastUpdateTime { get; set; }
+    public bool? bIsZiplining { get; init; }
+    public bool? bIsTargeting { get; init; }
 
-    public bool? bIsCrouched { get; set; }
-    public bool? bIsSprinting { get; set; }
-    public bool? bIsJumping { get; set; }
-    public bool? bIsSlopeSliding { get; set; }
+    public bool? bIsDBNO { get; init; }
 
-    public bool? bIsZiplining { get; set; }
-    public bool? bIsTargeting { get; set; }
+    public bool? bIsHonking { get; init; }
+    public bool? bIsInAnyStorm { get; init; }
 
-    public bool? bIsDBNO { get; set; }
+    public bool? bIsWaitingForEmoteInteraction { get; init; }
+    public bool? bIsPlayingEmote { get; init; }
 
-    public bool? bIsHonking { get; set; }
-    public bool? bIsInAnyStorm { get; set; }
-
-    public bool? bIsWaitingForEmoteInteraction { get; set; }
-    public bool? bIsPlayingEmote { get; set; }
-
-    public bool? bIsSkydiving { get; set; }
-    public bool? bIsSkydivingFromLaunchPad { get; set; }
-    public bool? bIsSkydivingFromBus { get; set; }
-    public bool? bIsParachuteOpen { get; set; }
-    public bool? bIsParachuteForcedOpen { get; set; }
-    public bool? bIsInWaterVolume { get; set; }
+    public bool? bIsSkydiving { get; init; }
+    public bool? bIsSkydivingFromLaunchPad { get; init; }
+    public bool? bIsSkydivingFromBus { get; init; }
+    public bool? bIsParachuteOpen { get; init; }
+    public bool? bIsParachuteForcedOpen { get; init; }
+    public bool? bIsInWaterVolume { get; init; }
 }

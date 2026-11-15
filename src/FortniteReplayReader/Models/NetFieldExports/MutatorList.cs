@@ -6,8 +6,8 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Script/FortniteGame.FortMutatorListComponent", minimalParseMode: ParseMode.Ignore)]
-public class MutatorList : INetFieldExportGroup
+public sealed class MutatorList : INetFieldExportGroup
 {
     [NetFieldExport("OverrideMode", RepLayoutCmdType.Property)]
-    public DebuggingObject OverrideMode { get; set; }
+    public DebuggingObject? OverrideMode { get; set; }
 }

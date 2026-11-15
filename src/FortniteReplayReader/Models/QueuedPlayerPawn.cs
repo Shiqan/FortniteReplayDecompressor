@@ -2,8 +2,4 @@
 
 namespace FortniteReplayReader.Models;
 
-public class QueuedPlayerPawn
-{
-    public uint ChannelId { get; set; }
-    public PlayerPawn PlayerPawn { get; set; }
-}
+internal sealed record QueuedPlayerPawn(uint ChannelId, PlayerPawn PlayerPawn);

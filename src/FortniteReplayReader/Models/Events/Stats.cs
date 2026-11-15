@@ -1,18 +1,18 @@
 ﻿namespace FortniteReplayReader.Models.Events;
 
-public class Stats : BaseEvent
+public sealed class Stats : BaseEvent
 {
-    public uint Unknown { get; set; }
-    public uint Eliminations { get; set; }
-    public float Accuracy { get; set; }
-    public uint Assists { get; set; }
-    public uint WeaponDamage { get; set; }
-    public uint OtherDamage { get; set; }
+    public uint Unknown { get; init; }
+    public uint Eliminations { get; init; }
+    public float Accuracy { get; init; }
+    public uint Assists { get; init; }
+    public uint WeaponDamage { get; init; }
+    public uint OtherDamage { get; init; }
     public uint DamageToPlayers => WeaponDamage + OtherDamage;
-    public uint Revives { get; set; }
-    public uint DamageTaken { get; set; }
-    public uint DamageToStructures { get; set; }
-    public uint MaterialsGathered { get; set; }
-    public uint MaterialsUsed { get; set; }
-    public uint TotalTraveled { get; set; }
+    public uint Revives { get; init; }
+    public uint DamageTaken { get; init; }
+    public uint DamageToStructures { get; init; }
+    public uint MaterialsGathered { get; init; }
+    public uint MaterialsUsed { get; init; }
+    public uint TotalTraveled { get; init; }
 }

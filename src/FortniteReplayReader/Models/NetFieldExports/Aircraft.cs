@@ -6,22 +6,22 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Athena/Aircraft/AthenaAircraft.AthenaAircraft_C", minimalParseMode: ParseMode.Ignore)]
-public class Aircraft : INetFieldExportGroup
+public sealed class Aircraft : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("JumpFlashCount", RepLayoutCmdType.PropertyInt)]
     public int JumpFlashCount { get; set; }
 
     [NetFieldExport("FlightStartLocation", RepLayoutCmdType.PropertyVector100)]
-    public FVector FlightStartLocation { get; set; }
+    public FVector? FlightStartLocation { get; set; }
 
     [NetFieldExport("FlightStartRotation", RepLayoutCmdType.PropertyRotator)]
-    public FRotator FlightStartRotation { get; set; }
+    public FRotator? FlightStartRotation { get; set; }
 
     [NetFieldExport("FlightSpeed", RepLayoutCmdType.PropertyFloat)]
     public float FlightSpeed { get; set; }

@@ -3,45 +3,49 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class FortniteReplay : Replay
+public sealed class FortniteReplay : Replay
 {
+    private readonly List<PlayerElimination> _eliminations = [];
+
     /// <summary>
     /// Eliminations found in the event chunks. See <see cref="KillFeed"/> for a much more detailed list of eliminations.
     /// </summary>
-    public IList<PlayerElimination> Eliminations { get; internal set; } = new List<PlayerElimination>();
+    public IReadOnlyList<PlayerElimination> Eliminations => _eliminations;
 
     /// <summary>
     /// Personal stats found in the event chunk.
     /// </summary>
-    public Stats Stats { get; internal set; }
+    public Stats? Stats { get; internal set; }
 
     /// <summary>
     /// Team stats found in the event chunk.
     /// </summary>
-    public TeamStats TeamStats { get; internal set; }
+    public TeamStats? TeamStats { get; internal set; }
 
     /// <summary>
     /// Generic game information found in the network chunks.
     /// </summary>
-    public GameData GameData { get; internal set; } = new GameData();
+    public GameData GameData { get; internal set; } = new();
 
     /// <summary>
-    /// Team information
+    /// Team information.
     /// </summary>
-    public IEnumerable<TeamData> TeamData { get; internal set; }
+    public IReadOnlyCollection<TeamData> TeamData { get; internal set; } = Array.Empty<TeamData>();
 
     /// <summary>
-    /// Player information
+    /// Player information.
     /// </summary>
-    public IEnumerable<PlayerData> PlayerData { get; internal set; }
+    public IReadOnlyCollection<PlayerData> PlayerData { get; internal set; } = Array.Empty<PlayerData>();
 
     /// <summary>
     /// Eliminations based on the network chunks.
     /// </summary>
-    public IList<KillFeedEntry> KillFeed { get; internal set; } = new List<KillFeedEntry>();
+    public IReadOnlyList<KillFeedEntry> KillFeed { get; internal set; } = Array.Empty<KillFeedEntry>();
 
     /// <summary>
-    /// Map information
+    /// Map information.
     /// </summary>
-    public MapData MapData { get; internal set; } = new MapData();
+    public MapData MapData { get; internal set; } = new();
+
+    internal void AddElimination(PlayerElimination elimination) => _eliminations.Add(elimination);
 }

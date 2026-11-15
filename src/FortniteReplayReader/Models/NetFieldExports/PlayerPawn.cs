@@ -7,26 +7,26 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportClassNetCache("PlayerPawn_Athena_C_ClassNetCache", minimalParseMode: ParseMode.Full)]
-public class PlayerPawnCache
+public sealed class PlayerPawnCache
 {
     [NetFieldExportRPC("ClientObservedStats", "/Script/FortniteGame.FortClientObservedStat", enablePropertyChecksum: false)]
-    public FortClientObservedStat ClientObservedStats { get; set; }
+    public FortClientObservedStat? ClientObservedStats { get; set; }
 
     //[NetFieldExportRPCFunction("FastSharedReplication", "/Script/FortniteGame.FortPlayerPawnAthena:FastSharedReplication")]
     //public FRepMovement FastSharedReplication { get; set; }
 
     [NetFieldExportRPC("NetMulticast_Athena_BatchedDamageCues", "/Script/FortniteGame.FortPawn:NetMulticast_Athena_BatchedDamageCues", isFunction: true)]
-    public BatchedDamageCues DamageCues { get; set; }
+    public BatchedDamageCues? DamageCues { get; set; }
 
     [NetFieldExportRPC("NetMulticast_InvokeGameplayCueAdded_WithParams", "/Script/FortniteGame.FortPawn:NetMulticast_InvokeGameplayCueAdded_WithParams", isFunction: true)]
-    public GameplayCue InvokeGameplayCueAdded { get; set; }
+    public GameplayCue? InvokeGameplayCueAdded { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Athena/PlayerPawn_Athena.PlayerPawn_Athena_C", minimalParseMode: ParseMode.Minimal)]
 public class PlayerPawn : INetFieldExportGroup
 {
     [NetFieldExport("Owner", RepLayoutCmdType.Property)]
-    public ActorGuid Owner { get; set; }
+    public ActorGuid? Owner { get; set; }
 
     [NetFieldExport("bHidden", RepLayoutCmdType.Ignore)]
     public bool? bHidden { get; set; }
@@ -50,16 +50,16 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? AttachParent { get; set; }
 
     [NetFieldExport("LocationOffset", RepLayoutCmdType.PropertyVector100)]
-    public FVector LocationOffset { get; set; }
+    public FVector? LocationOffset { get; set; }
 
     [NetFieldExport("RelativeScale3D", RepLayoutCmdType.PropertyVector100)]
-    public FVector RelativeScale3D { get; set; }
+    public FVector? RelativeScale3D { get; set; }
 
     [NetFieldExport("RotationOffset", RepLayoutCmdType.PropertyRotator)]
-    public FRotator RotationOffset { get; set; }
+    public FRotator? RotationOffset { get; set; }
 
     [NetFieldExport("AttachSocket", RepLayoutCmdType.Property)]
-    public FName AttachSocket { get; set; }
+    public FName? AttachSocket { get; set; }
 
     [NetFieldExport("ExitSocketIndex", RepLayoutCmdType.PropertyByte)]
     public byte? ExitSocketIndex { get; set; }
@@ -68,7 +68,7 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? AttachComponent { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("Instigator", RepLayoutCmdType.PropertyObject)]
     public uint? Instigator { get; set; }
@@ -86,13 +86,13 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? MovementBase { get; set; }
 
     [NetFieldExport("BoneName", RepLayoutCmdType.Property)]
-    public FName BoneName { get; set; }
+    public FName? BoneName { get; set; }
 
     [NetFieldExport("Location", RepLayoutCmdType.PropertyVector100)]
-    public FVector Location { get; set; }
+    public FVector? Location { get; set; }
 
     [NetFieldExport("Rotation", RepLayoutCmdType.PropertyRotator)]
-    public FRotator Rotation { get; set; }
+    public FRotator? Rotation { get; set; }
 
     [NetFieldExport("bServerHasBaseComponent", RepLayoutCmdType.PropertyBool)]
     public bool? bServerHasBaseComponent { get; set; }
@@ -122,10 +122,10 @@ public class PlayerPawn : INetFieldExportGroup
     public float? Position { get; set; }
 
     [NetFieldExport("Acceleration", RepLayoutCmdType.Ignore)]
-    public object Acceleration { get; set; }
+    public object? Acceleration { get; set; }
 
     [NetFieldExport("LinearVelocity", RepLayoutCmdType.PropertyVector10)]
-    public FVector LinearVelocity { get; set; }
+    public FVector? LinearVelocity { get; set; }
 
     [NetFieldExport("CurrentMovementStyle", RepLayoutCmdType.Enum)]
     public int? CurrentMovementStyle { get; set; }
@@ -170,7 +170,7 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? FeedbackAudioComponent { get; set; }
 
     [NetFieldExport("VocalChords", RepLayoutCmdType.Ignore)]
-    public object[] VocalChords { get; set; }
+    public object[]? VocalChords { get; set; }
 
     [NetFieldExport("SpawnImmunityTime", RepLayoutCmdType.PropertyFloat)]
     public float? SpawnImmunityTime { get; set; }
@@ -209,7 +209,7 @@ public class PlayerPawn : INetFieldExportGroup
     public float? GravityScale { get; set; }
 
     [NetFieldExport("WorldLookDir", RepLayoutCmdType.PropertyVectorQ)]
-    public FVector WorldLookDir { get; set; }
+    public FVector? WorldLookDir { get; set; }
 
     [NetFieldExport("bIgnoreForwardInAir", RepLayoutCmdType.PropertyBool)]
     public bool? bIgnoreForwardInAir { get; set; }
@@ -242,7 +242,7 @@ public class PlayerPawn : INetFieldExportGroup
     public bool? bIsWaterSprintBoostPending { get; set; }
 
     [NetFieldExport("StasisMode", RepLayoutCmdType.Ignore)]
-    public object StasisMode { get; set; }
+    public object? StasisMode { get; set; }
 
     [NetFieldExport("BuildingState", RepLayoutCmdType.Enum)]
     public int? BuildingState { get; set; }
@@ -278,7 +278,7 @@ public class PlayerPawn : INetFieldExportGroup
     public bool? bIsWaitingForEmoteInteraction { get; set; }
 
     [NetFieldExport("GroupEmoteLookTarget", RepLayoutCmdType.Property)]
-    public ItemDefinition GroupEmoteLookTarget { get; set; }
+    public ItemDefinition? GroupEmoteLookTarget { get; set; }
 
     [NetFieldExport("bIsSkydiving", RepLayoutCmdType.PropertyBool)]
     public bool? bIsSkydiving { get; set; }
@@ -296,7 +296,7 @@ public class PlayerPawn : INetFieldExportGroup
     public bool? bReplicatedIsInSlipperyMovement { get; set; }
 
     [NetFieldExport("MovementDir", RepLayoutCmdType.Ignore)]
-    public object MovementDir { get; set; }
+    public object? MovementDir { get; set; }
 
     [NetFieldExport("bIsInAnyStorm", RepLayoutCmdType.PropertyBool)]
     public bool? bIsInAnyStorm { get; set; }
@@ -314,7 +314,7 @@ public class PlayerPawn : INetFieldExportGroup
     public bool? bIsOutsideSafeZone { get; set; }
 
     [NetFieldExport("Zipline", RepLayoutCmdType.Property)]
-    public ItemDefinition Zipline { get; set; }
+    public ItemDefinition? Zipline { get; set; }
 
     [NetFieldExport("PetState", RepLayoutCmdType.PropertyObject)]
     public uint? PetState { get; set; }
@@ -332,10 +332,10 @@ public class PlayerPawn : INetFieldExportGroup
     public uint AuthoritativeValue { get; set; }
 
     [NetFieldExport("AuthoritativeRootMotion", RepLayoutCmdType.Ignore)]
-    public object AuthoritativeRootMotion { get; set; }
+    public object? AuthoritativeRootMotion { get; set; }
 
     [NetFieldExport("SocketOffset", RepLayoutCmdType.Ignore)]
-    public object SocketOffset { get; set; }
+    public object? SocketOffset { get; set; }
 
     [NetFieldExport("RemoteViewData32", RepLayoutCmdType.PropertyUInt32)]
     public uint? RemoteViewData32 { get; set; }
@@ -392,10 +392,10 @@ public class PlayerPawn : INetFieldExportGroup
     public int? RepAnimMontageStartSection { get; set; }
 
     [NetFieldExport("ReplayRepAnimMontageInfo", RepLayoutCmdType.Ignore)]
-    public FGameplayAbilityRepAnimMontage ReplayRepAnimMontageInfo { get; set; }
+    public FGameplayAbilityRepAnimMontage? ReplayRepAnimMontageInfo { get; set; }
 
     [NetFieldExport("RepAnimMontageInfo", RepLayoutCmdType.Ignore)]
-    public FGameplayAbilityRepAnimMontage RepAnimMontageInfo { get; set; }
+    public FGameplayAbilityRepAnimMontage? RepAnimMontageInfo { get; set; }
 
     [NetFieldExport("SimulatedProxyGameplayCues", RepLayoutCmdType.Enum)]
     public int? SimulatedProxyGameplayCues { get; set; }
@@ -407,55 +407,55 @@ public class PlayerPawn : INetFieldExportGroup
     public bool? bIsInWaterVolume { get; set; }
 
     [NetFieldExport("BannerIconId", RepLayoutCmdType.PropertyString)]
-    public string BannerIconId { get; set; }
+    public string? BannerIconId { get; set; }
 
     [NetFieldExport("BannerColorId", RepLayoutCmdType.PropertyString)]
-    public string BannerColorId { get; set; }
+    public string? BannerColorId { get; set; }
 
     [NetFieldExport("ItemWraps", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] ItemWraps { get; set; }
+    public ItemDefinition[]? ItemWraps { get; set; }
 
     [NetFieldExport("SkyDiveContrail", RepLayoutCmdType.Property)]
-    public ItemDefinition SkyDiveContrail { get; set; }
+    public ItemDefinition? SkyDiveContrail { get; set; }
 
     [NetFieldExport("Glider", RepLayoutCmdType.Property)]
-    public ItemDefinition Glider { get; set; }
+    public ItemDefinition? Glider { get; set; }
 
     [NetFieldExport("Pickaxe", RepLayoutCmdType.Property)]
-    public ItemDefinition Pickaxe { get; set; }
+    public ItemDefinition? Pickaxe { get; set; }
 
     [NetFieldExport("bIsDefaultCharacter", RepLayoutCmdType.PropertyBool)]
     public bool? bIsDefaultCharacter { get; set; }
 
     [NetFieldExport("Character", RepLayoutCmdType.Property)]
-    public ItemDefinition Character { get; set; }
+    public ItemDefinition? Character { get; set; }
 
     [NetFieldExport("CharacterVariantChannels", RepLayoutCmdType.Ignore)]
-    public uint[] CharacterVariantChannels { get; set; }
+    public uint[]? CharacterVariantChannels { get; set; }
 
     [NetFieldExport("DBNOHoister", RepLayoutCmdType.Property)]
-    public ActorGuid DBNOHoister { get; set; }
+    public ActorGuid? DBNOHoister { get; set; }
 
     [NetFieldExport("DBNOCarryEvent", RepLayoutCmdType.Ignore)]
-    public DebuggingObject DBNOCarryEvent { get; set; }
+    public DebuggingObject? DBNOCarryEvent { get; set; }
 
     [NetFieldExport("Backpack", RepLayoutCmdType.Property)]
-    public ItemDefinition Backpack { get; set; }
+    public ItemDefinition? Backpack { get; set; }
 
     [NetFieldExport("LoadingScreen", RepLayoutCmdType.Property)]
-    public ItemDefinition LoadingScreen { get; set; }
+    public ItemDefinition? LoadingScreen { get; set; }
 
     [NetFieldExport("Dances", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] Dances { get; set; }
+    public ItemDefinition[]? Dances { get; set; }
 
     [NetFieldExport("MusicPack", RepLayoutCmdType.Property)]
-    public ItemDefinition MusicPack { get; set; }
+    public ItemDefinition? MusicPack { get; set; }
 
     [NetFieldExport("PetSkin", RepLayoutCmdType.Property)]
-    public ItemDefinition PetSkin { get; set; }
+    public ItemDefinition? PetSkin { get; set; }
 
     [NetFieldExport("EncryptedPawnReplayData", RepLayoutCmdType.Property)]
-    public FAthenaPawnReplayData EncryptedPawnReplayData { get; set; }
+    public FAthenaPawnReplayData? EncryptedPawnReplayData { get; set; }
 
     [NetFieldExport("GravityFloorAltitude", RepLayoutCmdType.PropertyUInt32)]
     public uint? GravityFloorAltitude { get; set; }
@@ -476,7 +476,7 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? ServerWorldTimeRevivalTime { get; set; }
 
     [NetFieldExport("ItemSpecialActorID", RepLayoutCmdType.Ignore)]
-    public object ItemSpecialActorID { get; set; }
+    public object? ItemSpecialActorID { get; set; }
 
     [NetFieldExport("FlySpeed", RepLayoutCmdType.PropertyFloat)]
     public float? FlySpeed { get; set; }
@@ -485,7 +485,7 @@ public class PlayerPawn : INetFieldExportGroup
     public uint? NextSectionID { get; set; }
 
     [NetFieldExport("FastReplicationMinimalReplicationTags", RepLayoutCmdType.Ignore)]
-    public object FastReplicationMinimalReplicationTags { get; set; }
+    public object? FastReplicationMinimalReplicationTags { get; set; }
 
     [NetFieldExport("bIsCreativeGhostModeActivated", RepLayoutCmdType.Ignore)]
     public bool? bIsCreativeGhostModeActivated { get; set; }

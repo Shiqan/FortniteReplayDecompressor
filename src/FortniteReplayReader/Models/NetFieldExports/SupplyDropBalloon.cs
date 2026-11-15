@@ -6,7 +6,7 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Athena/SupplyDrops/AthenaSupplyDropBalloon.AthenaSupplyDropBalloon_C", minimalParseMode: ParseMode.Ignore)]
-public class SupplyDropBalloon : INetFieldExportGroup
+public sealed class SupplyDropBalloon : INetFieldExportGroup
 {
     [NetFieldExport("bHidden", RepLayoutCmdType.PropertyBool)]
     public bool? bHidden { get; set; }
@@ -15,22 +15,22 @@ public class SupplyDropBalloon : INetFieldExportGroup
     public bool? bCanBeDamaged { get; set; }
 
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("AttachParent", RepLayoutCmdType.PropertyObject)]
     public uint? AttachParent { get; set; }
 
     [NetFieldExport("LocationOffset", RepLayoutCmdType.Ignore)]
-    public object LocationOffset { get; set; }
+    public object? LocationOffset { get; set; }
 
     [NetFieldExport("RelativeScale3D", RepLayoutCmdType.PropertyVector100)]
-    public FVector RelativeScale3D { get; set; }
+    public FVector? RelativeScale3D { get; set; }
 
     [NetFieldExport("AttachComponent", RepLayoutCmdType.PropertyObject)]
     public uint? AttachComponent { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("A", RepLayoutCmdType.PropertyUInt32)]
     public uint? A { get; set; }
@@ -60,5 +60,5 @@ public class SupplyDropBalloon : INetFieldExportGroup
     public bool? bInstantDeath { get; set; }
 
     [NetFieldExport("AttachmentPlacementBlockingActors", RepLayoutCmdType.Ignore)]
-    public object[] AttachmentPlacementBlockingActors { get; set; }
+    public object[]? AttachmentPlacementBlockingActors { get; set; }
 }

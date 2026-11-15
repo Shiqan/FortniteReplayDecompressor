@@ -9,7 +9,7 @@ namespace Unreal.Core;
 /// <summary>
 /// Custom Binary Reader with methods for Unreal Engine replay files
 /// </summary>
-public class BinaryReader : FArchive
+public sealed class BinaryReader : FArchive
 {
     public ReadOnlyMemory<byte> Bytes;
     private readonly int _length;

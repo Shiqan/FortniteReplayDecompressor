@@ -26,7 +26,7 @@ public abstract class BaseConsumable : INetFieldExportGroup
     public bool bIsEquippingWeapon { get; set; }
 
     [NetFieldExport("WeaponData", RepLayoutCmdType.Property)]
-    public ItemDefinition WeaponData { get; set; }
+    public ItemDefinition? WeaponData { get; set; }
 
     [NetFieldExport("WeaponLevel", RepLayoutCmdType.PropertyInt)]
     public int WeaponLevel { get; set; }

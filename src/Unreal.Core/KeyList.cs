@@ -2,15 +2,15 @@
 
 namespace Unreal.Core;
 
-public class KeyList<K, V>
+internal sealed class KeyList<TKey, TValue> where TKey : notnull
 {
-    private readonly List<V> _vals = new();
-    private readonly Dictionary<K, int> _keys = new();
+    private readonly List<TValue> _vals = [];
+    private readonly Dictionary<TKey, int> _keys = [];
     public int Length => _vals.Count;
 
-    public int Count(Func<V, bool> func) => _vals.Count(func);
+    public int Count(Func<TValue, bool> func) => _vals.Count(func);
 
-    public void Add(K key, V val)
+    public void Add(TKey key, TValue val)
     {
         if (_keys.TryAdd(key, _vals.Count))
         {
@@ -18,26 +18,26 @@ public class KeyList<K, V>
         }
     }
 
-    public bool TryGetIndex(K key, [NotNullWhen(returnValue: true)] out int index) => _keys.TryGetValue(key, out index);
+    public bool TryGetIndex(TKey key, out int index) => _keys.TryGetValue(key, out index);
 
-    public bool TryGetValue(int keyId, [NotNullWhen(returnValue: true)] out V? val)
+    public bool TryGetValue(int keyId, [NotNullWhen(returnValue: true)] out TValue? val)
     {
         val = default;
 
-        if (keyId >= 0 && keyId < _vals.Count)
+        if (keyId >= 0 && keyId < _vals.Count && _vals[keyId] is { } found)
         {
-            val = _vals[keyId];
+            val = found;
             return true;
         }
 
         return false;
     }
 
-    public bool TryGetValue(K key, [NotNullWhen(returnValue: true)] out V? val)
+    public bool TryGetValue(TKey key, [NotNullWhen(returnValue: true)] out TValue? val)
     {
-        if (_keys.TryGetValue(key, out var id))
+        if (_keys.TryGetValue(key, out var id) && _vals[id] is { } found)
         {
-            val = _vals[id];
+            val = found;
             return true;
         }
 
@@ -46,9 +46,10 @@ public class KeyList<K, V>
         return false;
     }
 
-    public Dictionary<TKey, TElement> ToDictionary<TKey, TElement>(Func<K, TKey> key, Func<V, TElement> val)
+    public Dictionary<TOutKey, TOutElement> ToDictionary<TOutKey, TOutElement>(Func<TKey, TOutKey> key, Func<TValue, TOutElement> val)
+        where TOutKey : notnull
     {
-        var vals = new Dictionary<TKey, TElement>();
+        var vals = new Dictionary<TOutKey, TOutElement>(_keys.Count);
 
         foreach (var kvp in _keys)
         {
@@ -60,5 +61,5 @@ public class KeyList<K, V>
         return vals;
     }
 
-    public V this[int index] => _vals[index];
+    public TValue this[int index] => _vals[index];
 }

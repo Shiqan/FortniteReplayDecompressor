@@ -2,7 +2,7 @@
 
 namespace Unreal.Core.Models;
 
-public class FDateTime : IProperty
+public sealed class FDateTime : IProperty
 {
     public DateTime Time { get; private set; }
 

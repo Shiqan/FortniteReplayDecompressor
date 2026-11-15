@@ -1,6 +1,6 @@
 ﻿namespace OozSharp;
 
-public unsafe struct MermaidLzTable
+internal unsafe struct MermaidLzTable
 {
     // Flag stream. Format of flags:
     // Read flagbyte from |cmd_stream|

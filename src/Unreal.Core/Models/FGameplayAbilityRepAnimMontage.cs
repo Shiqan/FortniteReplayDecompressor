@@ -6,12 +6,12 @@ namespace Unreal.Core.Models;
 /// Data about montages that is replicated to simulated clients
 /// see https://github.com/EpicGames/UnrealEngine/blob/4f421ab90c6e9ff4f0b5c9ec4de6dcd3297ad488/Engine/Plugins/Runtime/GameplayAbilities/Source/GameplayAbilities/Public/Abilities/GameplayAbilityTypes.h#L177
 /// </summary>
-public class FGameplayAbilityRepAnimMontage : IProperty
+public sealed class FGameplayAbilityRepAnimMontage : IProperty
 {
     /// <summary>
     /// AnimMontage ref
     /// </summary>
-    public NetworkGUID AnimMontage { get; private set; }
+    public NetworkGUID? AnimMontage { get; private set; }
 
     /// <summary>
     /// Play rate
@@ -58,7 +58,7 @@ public class FGameplayAbilityRepAnimMontage : IProperty
     /// </summary>
     public bool bSkipPlayRate { get; private set; }
 
-    public FPredictionKey PredictionKey { get; private set; }
+    public FPredictionKey PredictionKey { get; private set; } = new();
 
     /// <summary>
     /// The current section Id used by the montage. Will only be valid if bRepPosition is false
@@ -68,7 +68,7 @@ public class FGameplayAbilityRepAnimMontage : IProperty
     /// <summary>
     /// ID incremented every time a montage is played, used to trigger replication when the same montage is played multiple times. This ID wraps around when it reaches its max value.
     /// </summary>
-    public NetworkGUID PlayInstanceId;
+    public NetworkGUID? PlayInstanceId { get; private set; }
 
     public void Serialize(NetBitReader reader)
     {

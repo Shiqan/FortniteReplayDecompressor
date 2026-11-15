@@ -2,29 +2,30 @@
 
 namespace FortniteReplayReader.Models;
 
-public class SupplyDrop
+public sealed class SupplyDrop
 {
     public SupplyDrop()
     {
-
     }
 
     public SupplyDrop(uint channelIndex, NetFieldExports.SupplyDrop drop)
     {
+        ArgumentNullException.ThrowIfNull(drop);
+
         Id = channelIndex;
         FallHeight = drop.FallHeight;
         FallSpeed = drop.FallSpeed;
     }
 
-    public uint Id { get; set; }
-    public bool HasSpawnedPickups { get; set; }
-    public bool Looted { get; set; }
-    public float? LootedTime { get; set; }
-    public double? LootedTimeDouble { get; set; }
-    public bool BalloonPopped { get; set; }
-    public float? BalloonPoppedTime { get; set; }
-    public double? BalloonPoppedTimeDouble { get; set; }
-    public float FallSpeed { get; set; }
-    public FVector LandingLocation { get; set; }
-    public float FallHeight { get; set; }
+    public uint Id { get; init; }
+    public bool HasSpawnedPickups { get; internal set; }
+    public bool Looted { get; internal set; }
+    public float? LootedTime { get; internal set; }
+    public double? LootedTimeDouble { get; internal set; }
+    public bool BalloonPopped { get; internal set; }
+    public float? BalloonPoppedTime { get; internal set; }
+    public double? BalloonPoppedTimeDouble { get; internal set; }
+    public float FallSpeed { get; init; }
+    public FVector? LandingLocation { get; internal set; }
+    public float FallHeight { get; init; }
 }

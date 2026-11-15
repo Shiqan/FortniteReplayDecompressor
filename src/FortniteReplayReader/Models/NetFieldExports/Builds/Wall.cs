@@ -27,7 +27,7 @@ public class WoodDoorSideWall : BaseBuild
     public bool? bDoorOpen { get; set; }
 
     [NetFieldExport("DoorDesiredRotOffset", RepLayoutCmdType.PropertyRotator)]
-    public FRotator DoorDesiredRotOffset { get; set; }
+    public FRotator? DoorDesiredRotOffset { get; set; }
 }
 
 [NetFieldExportGroup("/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_DoorC.PBWA_W1_DoorC_C", minimalParseMode: ParseMode.Debug)]

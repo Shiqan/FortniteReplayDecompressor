@@ -1,8 +1,8 @@
 ﻿namespace Unreal.Core.Exceptions;
 
-public class MalformedPacketException : Exception
+public sealed class MalformedPacketException : Exception
 {
     public MalformedPacketException() : base() { }
-    public MalformedPacketException(string msg) : base(msg) { }
-    public MalformedPacketException(string msg, Exception exception) : base(msg, exception) { }
+    public MalformedPacketException(string message) : base(message) { }
+    public MalformedPacketException(string message, Exception innerException) : base(message, innerException) { }
 }

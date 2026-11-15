@@ -1,10 +1,14 @@
 ﻿namespace FortniteReplayReader.Models;
 
-public class Inventory
+public sealed class Inventory
 {
-    public uint? Id { get; set; }
-    public uint? ReplayPawn { get; set; }
-    public int? PlayerId { get; set; }
-    public string PlayerName { get; set; }
-    public IList<InventoryItem> Items { get; set; } = new List<InventoryItem>();
+    private readonly List<InventoryItem> _items = [];
+
+    public uint? Id { get; init; }
+    public uint? ReplayPawn { get; internal set; }
+    public int? PlayerId { get; internal set; }
+    public string? PlayerName { get; internal set; }
+    public IReadOnlyList<InventoryItem> Items => _items;
+
+    internal void AddItem(InventoryItem item) => _items.Add(item);
 }

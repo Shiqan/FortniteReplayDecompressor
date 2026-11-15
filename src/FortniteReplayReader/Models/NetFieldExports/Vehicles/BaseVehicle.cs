@@ -6,26 +6,26 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports.Vehicles;
 
 [NetFieldExportGroup("/Script/FortniteGame.FortVehicleSeatComponent", minimalParseMode: ParseMode.Ignore)]
-public class SeatComponent : INetFieldExportGroup
+public sealed class SeatComponent : INetFieldExportGroup
 {
     [NetFieldExport("PlayerSlots", RepLayoutCmdType.Property)]
-    public DebuggingObject PlayerSlots { get; set; }
+    public DebuggingObject? PlayerSlots { get; set; }
 
     [NetFieldExport("PlayerEntryTime", RepLayoutCmdType.Property)]
-    public DebuggingObject PlayerEntryTime { get; set; }
+    public DebuggingObject? PlayerEntryTime { get; set; }
 
     [NetFieldExport("WeaponComponent", RepLayoutCmdType.Property)]
-    public DebuggingObject WeaponComponent { get; set; }
+    public DebuggingObject? WeaponComponent { get; set; }
 }
 
 [NetFieldExportGroup("/Script/FortniteGame.FortVehicleSeatWeaponComponent", minimalParseMode: ParseMode.Ignore)]
-public class WeaponSeatComponent : INetFieldExportGroup
+public sealed class WeaponSeatComponent : INetFieldExportGroup
 {
     [NetFieldExport("bWeaponEquipped", RepLayoutCmdType.PropertyBool)]
     public bool bWeaponEquipped { get; set; }
 
     [NetFieldExport("AmmoInClip", RepLayoutCmdType.Property)]
-    public DebuggingObject AmmoInClip { get; set; }
+    public DebuggingObject? AmmoInClip { get; set; }
 
     [NetFieldExport("LastFireTime", RepLayoutCmdType.PropertyFloat)]
     public float LastFireTime { get; set; }

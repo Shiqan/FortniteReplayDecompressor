@@ -6,11 +6,11 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports.RPC;
 
 [NetFieldExportGroup("/Script/FortniteGame.FortGameplayEffectDeliveryActor:BroadcastExplosion", minimalParseMode: ParseMode.Debug)]
-public class BroadcastExplosion : INetFieldExportGroup
+public sealed class BroadcastExplosion : INetFieldExportGroup
 {
     [NetFieldExport("HitActors", RepLayoutCmdType.DynamicArray)]
-    public uint[] HitActors { get; set; }
+    public uint[]? HitActors { get; set; }
 
     [NetFieldExport("HitResults", RepLayoutCmdType.DynamicArray)]
-    public FHitResult[] HitResults { get; set; }
+    public FHitResult[]? HitResults { get; set; }
 }

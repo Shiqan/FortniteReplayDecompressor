@@ -30,11 +30,11 @@ public class HeavySniperRifle : BaseWeapon
 }
 
 [NetFieldExportGroup("/Game/Weapons/FORT_Sniper/Blueprints/B_Prj_Bullet_Sniper.B_Prj_Bullet_Sniper_C", minimalParseMode: ParseMode.Debug)]
-public class SniperRifleBullet : BaseProjectile
+public sealed class SniperRifleBullet : BaseProjectile
 {
     [NetFieldExport("FireStartLoc", RepLayoutCmdType.PropertyVector10)]
-    public FVector FireStartLoc { get; set; }
+    public FVector? FireStartLoc { get; set; }
 
     [NetFieldExport("PawnHitResult", RepLayoutCmdType.Property)]
-    public FHitResult PawnHitResult { get; set; }
+    public FHitResult? PawnHitResult { get; set; }
 }

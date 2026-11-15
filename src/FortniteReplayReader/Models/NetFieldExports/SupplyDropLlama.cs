@@ -6,16 +6,16 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Athena/SupplyDrops/Llama/AthenaSupplyDrop_Llama.AthenaSupplyDrop_Llama_C", minimalParseMode: ParseMode.Full)]
-public class SupplyDropLlama : INetFieldExportGroup
+public sealed class SupplyDropLlama : INetFieldExportGroup
 {
     [NetFieldExport("bHidden", RepLayoutCmdType.PropertyBool)]
     public bool bHidden { get; set; }
 
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("ReplicatedMovement", RepLayoutCmdType.RepMovement)]
     public FRepMovement? ReplicatedMovement { get; set; }

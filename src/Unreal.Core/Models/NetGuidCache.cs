@@ -7,29 +7,33 @@ namespace Unreal.Core.Models;
 /// <summary>
 /// Class to track all NetGuids being loaded during a replay.
 /// </summary>
-public class NetGuidCache
+public sealed class NetGuidCache : INetGuidCache
 {
-    //public Dictionary<uint, NetGuidCacheObject> ObjectLookup { get; private set; } = new Dictionary<uint, NetGuidCacheObject>();
-
     /// <summary>
     /// Maps net field export group name to the respective NetFieldExportGroup
     /// </summary>
-    public Dictionary<string, NetFieldExportGroup> NetFieldExportGroupMap { get; private set; } = new Dictionary<string, NetFieldExportGroup>();
+    public Dictionary<string, NetFieldExportGroup> NetFieldExportGroupMap { get; } = [];
 
     /// <summary>
     /// Maps assigned net field export group index to the respective FNetFieldExportGroup name.
     /// </summary>
-    public Dictionary<uint, string> NetFieldExportGroupIndexToGroup { get; private set; } = new Dictionary<uint, string>();
+    public Dictionary<uint, string> NetFieldExportGroupIndexToGroup { get; } = [];
 
     /// <summary>
     /// Maps netguid to the respective FNetFieldExportGroup name.
     /// </summary>
-    public Dictionary<uint, string> NetGuidToPathName { get; private set; } = new Dictionary<uint, string>();
+    public Dictionary<uint, string> NetGuidToPathName { get; } = [];
 
     /// <summary>
     /// Maps assigned net field export group index to the respective FNetFieldExportGroup name.
     /// </summary>
-    public Dictionary<uint, NetFieldExportGroup> NetFieldExportGroupMapPathFixed { get; private set; } = new Dictionary<uint, NetFieldExportGroup>();
+    public Dictionary<uint, NetFieldExportGroup> NetFieldExportGroupMapPathFixed { get; } = [];
+
+    IReadOnlyDictionary<string, NetFieldExportGroup> INetGuidCache.NetFieldExportGroupMap => NetFieldExportGroupMap;
+    IReadOnlyDictionary<uint, string> INetGuidCache.NetFieldExportGroupIndexToGroup => NetFieldExportGroupIndexToGroup;
+    IDictionary<uint, string> INetGuidCache.NetGuidToPathName => NetGuidToPathName;
+    IReadOnlyDictionary<uint, NetFieldExportGroup> INetGuidCache.NetFieldExportGroupMapPathFixed => NetFieldExportGroupMapPathFixed;
+    IDictionary<uint, IExternalData> INetGuidCache.ExternalData => ExternalData;
 
     /// <summary>
     /// Holds data about the tag dictionary
@@ -58,16 +62,16 @@ public class NetGuidCache
     /// <summary>
     /// Maps a netguid to received <see cref="IExternalData"/>.
     /// </summary>
-    public Dictionary<uint, IExternalData> ExternalData { get; private set; } = new();
+    public Dictionary<uint, IExternalData> ExternalData { get; } = [];
 
-    private readonly Dictionary<uint, NetFieldExportGroup> _netFieldExportGroupFromIndex = new();
-    private readonly Dictionary<uint, NetFieldExportGroup> _archTypeToExportGroup = new();
-    private readonly Dictionary<uint, string> _cleanedPaths = new();
-    private readonly Dictionary<string, string> _cleanedClassNetCache = new();
+    private readonly Dictionary<uint, NetFieldExportGroup> _netFieldExportGroupFromIndex = [];
+    private readonly Dictionary<uint, NetFieldExportGroup> _archTypeToExportGroup = [];
+    private readonly Dictionary<uint, string> _cleanedPaths = [];
+    private readonly Dictionary<string, string> _cleanedClassNetCache = [];
     // Path names that didn't find an export group, with the number of known export groups at that time.
     // Export groups are often exported after the first bunch of an object, so a failed path is retried once new groups are known.
-    private readonly Dictionary<string, int> _failedPaths = new();
-    private NetFieldExportGroup? _networkGameplayTagNodeIndex { get; set; }
+    private readonly Dictionary<string, int> _failedPaths = [];
+    private NetFieldExportGroup? _networkGameplayTagNodeIndex;
 
     /// <summary>
     /// Clears export group mappings.
@@ -237,7 +241,7 @@ public class NetGuidCache
     /// <param name="netguid"></param>
     /// <param name="pathName"></param>
     /// <returns>true if netguid was resolved, false otherwise</returns>
-    public bool TryGetPathName(uint netguid, [NotNullWhen(returnValue: true)] out string pathName) => NetGuidToPathName.TryGetValue(netguid, out pathName);
+    public bool TryGetPathName(uint netguid, [NotNullWhen(returnValue: true)] out string? pathName) => NetGuidToPathName.TryGetValue(netguid, out pathName);
 
     /// <summary>
     /// Tries to resolve the tagIndex using the <see cref="NetworkGameplayTagNodeIndex"/>
@@ -245,17 +249,17 @@ public class NetGuidCache
     /// <param name="tagIndex"></param>
     /// <param name="tagName"></param>
     /// <returns>true if tag was resolved, false otherwise</returns>
-    public bool TryGetTagName(uint tagIndex, [NotNullWhen(returnValue: true)] out string tagName)
+    public bool TryGetTagName(uint tagIndex, [NotNullWhen(returnValue: true)] out string? tagName)
     {
-        tagName = "";
-        if (NetworkGameplayTagNodeIndex != null && NetworkGameplayTagNodeIndex.IsValidIndex(tagIndex))
+        if (NetworkGameplayTagNodeIndex != null &&
+            NetworkGameplayTagNodeIndex.IsValidIndex(tagIndex) &&
+            NetworkGameplayTagNodeIndex.NetFieldExports[tagIndex]?.Name is { } resolvedTagName)
         {
-            if (NetworkGameplayTagNodeIndex.NetFieldExports[tagIndex] != null)
-            {
-                tagName = NetworkGameplayTagNodeIndex.NetFieldExports[tagIndex].Name;
-                return true;
-            }
+            tagName = resolvedTagName;
+            return true;
         }
+
+        tagName = null;
         return false;
     }
 

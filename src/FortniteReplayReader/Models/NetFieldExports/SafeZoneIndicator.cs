@@ -6,13 +6,13 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Athena/SafeZone/SafeZoneIndicator.SafeZoneIndicator_C", minimalParseMode: ParseMode.Normal)]
-public class SafeZoneIndicator : INetFieldExportGroup
+public sealed class SafeZoneIndicator : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("LastRadius", RepLayoutCmdType.PropertyFloat)]
     public float LastRadius { get; set; }
@@ -24,13 +24,13 @@ public class SafeZoneIndicator : INetFieldExportGroup
     public float NextNextRadius { get; set; }
 
     [NetFieldExport("LastCenter", RepLayoutCmdType.PropertyVector100)]
-    public FVector LastCenter { get; set; }
+    public FVector? LastCenter { get; set; }
 
     [NetFieldExport("NextCenter", RepLayoutCmdType.PropertyVector100)]
-    public FVector NextCenter { get; set; }
+    public FVector? NextCenter { get; set; }
 
     [NetFieldExport("NextNextCenter", RepLayoutCmdType.PropertyVector100)]
-    public FVector NextNextCenter { get; set; }
+    public FVector? NextNextCenter { get; set; }
 
     [NetFieldExport("SafeZoneStartShrinkTime", RepLayoutCmdType.PropertyFloat)]
     public float SafeZoneStartShrinkTime { get; set; }
@@ -54,7 +54,7 @@ public class SafeZoneIndicator : INetFieldExportGroup
     public float CurrentPhase { get; set; }
 
     [NetFieldExport("PreviousCenter", RepLayoutCmdType.PropertyVector100)]
-    public FVector PreviousCenter { get; set; }
+    public FVector? PreviousCenter { get; set; }
 
     [NetFieldExport("Damage", RepLayoutCmdType.PropertyFloat)]
     public float Damage { get; set; }

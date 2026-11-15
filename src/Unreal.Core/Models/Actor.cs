@@ -6,9 +6,9 @@
 /// The other main function of an Actor is the replication of properties and function calls across the network during play.
 /// see https://github.com/EpicGames/UnrealEngine/blob/release/Engine/Source/Runtime/Engine/Classes/GameFramework/Actor.h
 /// </summary>
-public class Actor
+public sealed class Actor
 {
-    public NetworkGUID ActorNetGUID { get; set; }
+    public NetworkGUID ActorNetGUID { get; set; } = new();
     public NetworkGUID? Archetype { get; set; }
     public NetworkGUID? Level { get; set; }
     public FVector? Location { get; set; }

@@ -10,7 +10,7 @@ namespace Unreal.Core.Test;
 public class NetFieldGroupLinqExample : INetFieldExportGroup
 {
     [NetFieldExport("VectorField", RepLayoutCmdType.PropertyVector)]
-    public FVector VectorField { get; set; }
+    public FVector? VectorField { get; set; }
 }
 
 public class CompiledLinqCacheTest

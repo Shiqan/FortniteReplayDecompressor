@@ -1,9 +1,12 @@
 ﻿namespace OozSharp.Exceptions;
 
-public class DecoderException : Exception
+public sealed class DecoderException : Exception
 {
     public DecoderException(string message) : base(message)
     {
+    }
 
+    public DecoderException(string message, Exception innerException) : base(message, innerException)
+    {
     }
 }

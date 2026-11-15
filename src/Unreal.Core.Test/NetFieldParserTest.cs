@@ -13,13 +13,13 @@ public class NetFieldGroup1 : INetFieldExportGroup
     public bool bField { get; set; }
 
     [NetFieldExport("ItemDefinitionField", RepLayoutCmdType.Property)]
-    public ItemDefinition ItemDefinitionField { get; set; }
+    public ItemDefinition? ItemDefinitionField { get; set; }
 
     [NetFieldExport("VectorField", RepLayoutCmdType.PropertyVector)]
-    public FVector VectorField { get; set; }
+    public FVector? VectorField { get; set; }
 
     [NetFieldExport("ArrayField", RepLayoutCmdType.DynamicArray)]
-    public ItemDefinition[] ArrayField { get; set; }
+    public ItemDefinition[]? ArrayField { get; set; }
 }
 
 [NetFieldExportGroup("group2", minimalParseMode: ParseMode.Full)]
@@ -36,13 +36,13 @@ public class NetFieldGroupIgnore : INetFieldExportGroup
 public class ClassNetCache1
 {
     [NetFieldExportRPC("DefaultRPCProperty", "path-DefaultRPCProperty")]
-    public object DefaultRPCProperty { get; set; }
+    public object? DefaultRPCProperty { get; set; }
 
     [NetFieldExportRPC("RPCPropertyWithChecksum", "path-RPCPropertyWithChecksum", enablePropertyChecksum: false)]
-    public object RPCPropertyWithoutChecksum { get; set; }
+    public object? RPCPropertyWithoutChecksum { get; set; }
 
     [NetFieldExportRPC("FunctionRPCProperty", "path-FunctionRPCProperty", isFunction: true)]
-    public object FunctionRPCProperty { get; set; }
+    public object? FunctionRPCProperty { get; set; }
 
     [NetFieldExportRPC("CustomRPCProperty", "path-CustomRPCProperty", customStruct: true)]
     public int CustomRPCProperty { get; set; }
@@ -64,7 +64,7 @@ public class NetFieldParserTest
     public void WillReadTypesOnMinimalTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Minimal, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Minimal, typeof(NetFieldParserTest).Assembly);
 
         Assert.True(parser.WillReadType("group1"));
         Assert.False(parser.WillReadType("group2"));
@@ -75,7 +75,7 @@ public class NetFieldParserTest
     public void WillReadTypesOnFullTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         Assert.True(parser.WillReadType("group1"));
         Assert.True(parser.WillReadType("group2"));
@@ -86,7 +86,7 @@ public class NetFieldParserTest
     public void WillReadClassNetCacheOnMinimalTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Minimal, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Minimal, typeof(NetFieldParserTest).Assembly);
 
         Assert.True(parser.WillReadClassNetCache("classnetcache1"));
         Assert.False(parser.WillReadClassNetCache("classnetcache2"));
@@ -97,7 +97,7 @@ public class NetFieldParserTest
     public void WillReadClassNetCacheOnFullTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         Assert.True(parser.WillReadClassNetCache("classnetcache1"));
         Assert.True(parser.WillReadClassNetCache("classnetcache2"));
@@ -108,7 +108,7 @@ public class NetFieldParserTest
     public void TryGetClassNetCachePropertyTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var result = parser.TryGetClassNetCacheProperty("DefaultRPCProperty", "classnetcache1", out var info);
         Assert.True(result);
@@ -141,14 +141,15 @@ public class NetFieldParserTest
         Assert.True(info.EnablePropertyChecksum);
         Assert.True(info.IsCustomStruct);
         Assert.False(info.IsFunction);
-        Assert.True(typeof(int) == info.PropertyInfo.PropertyType);
+        Assert.True(parser.TryGetClassNetCachePropertyInfo("CustomRPCProperty", "classnetcache1", out var internalInfo));
+        Assert.Equal(typeof(int), internalInfo!.PropertyInfo.PropertyType);
     }
 
     [Fact]
     public void TryGetClassNetCachePropertyDoesNotThrowTest()
     {
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var result = parser.TryGetClassNetCacheProperty("doesnotexist", "classnetcache1", out var info);
         Assert.False(result);
@@ -176,9 +177,10 @@ public class NetFieldParserTest
         };
 
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var data = parser.CreateType(group.PathName);
+        Assert.NotNull(data);
         parser.ReadField(data, export, export.Handle, group, reader);
         Assert.True(reader.AtEnd());
         Assert.False(reader.IsError);
@@ -204,14 +206,16 @@ public class NetFieldParserTest
         };
 
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var data = parser.CreateType(group.PathName);
+        Assert.NotNull(data);
         parser.ReadField(data, export, export.Handle, group, reader);
         Assert.True(reader.AtEnd());
         Assert.False(reader.IsError);
-        Assert.True(((NetFieldGroup1)data).ItemDefinitionField.IsValid());
-        Assert.Equal(323u, ((NetFieldGroup1)data).ItemDefinitionField.Value);
+        Assert.NotNull(((NetFieldGroup1)data).ItemDefinitionField);
+        Assert.True(((NetFieldGroup1)data).ItemDefinitionField!.IsValid());
+        Assert.Equal(323u, ((NetFieldGroup1)data).ItemDefinitionField!.Value);
     }
 
     [Fact]
@@ -238,13 +242,15 @@ public class NetFieldParserTest
         };
 
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var data = parser.CreateType(group.PathName);
+        Assert.NotNull(data);
         parser.ReadField(data, export, export.Handle, group, reader);
         Assert.True(reader.AtEnd());
         Assert.False(reader.IsError);
-        Assert.Equal(-3864, ((NetFieldGroup1)data).VectorField.Z);
+        Assert.NotNull(((NetFieldGroup1)data).VectorField);
+        Assert.Equal(-3864, ((NetFieldGroup1)data).VectorField!.Z);
     }
 
 
@@ -276,12 +282,14 @@ public class NetFieldParserTest
         group.NetFieldExports[182] = export;
 
         var guidCache = new NetGuidCache();
-        var parser = new NetFieldParser(guidCache, ParseMode.Full, "Unreal.Core.Test");
+        var parser = new NetFieldParser(guidCache, ParseMode.Full, typeof(NetFieldParserTest).Assembly);
 
         var data = parser.CreateType(group.PathName);
+        Assert.NotNull(data);
         parser.ReadField(data, export, export.Handle, group, reader);
         Assert.True(reader.AtEnd());
         Assert.False(reader.IsError);
-        Assert.Equal(6, ((NetFieldGroup1)data).ArrayField.Length);
+        Assert.NotNull(((NetFieldGroup1)data).ArrayField);
+        Assert.Equal(6, ((NetFieldGroup1)data).ArrayField!.Length);
     }
 }

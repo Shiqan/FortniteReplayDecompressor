@@ -41,10 +41,10 @@ public abstract class BaseBuild : INetFieldExportGroup
     public int? BuildingAnimation { get; set; }
 
     [NetFieldExport("BuildTime", RepLayoutCmdType.Ignore)]
-    public FQuantizedBuildingAttribute BuildTime { get; set; }
+    public FQuantizedBuildingAttribute? BuildTime { get; set; }
 
     [NetFieldExport("RepairTime", RepLayoutCmdType.Ignore)]
-    public FQuantizedBuildingAttribute RepairTime { get; set; }
+    public FQuantizedBuildingAttribute? RepairTime { get; set; }
 
     [NetFieldExport("Health", RepLayoutCmdType.PropertyInt16)]
     public short? Health { get; set; }
@@ -53,13 +53,13 @@ public abstract class BaseBuild : INetFieldExportGroup
     public short? MaxHealth { get; set; }
 
     [NetFieldExport("EditingPlayer", RepLayoutCmdType.Property)]
-    public ActorGuid EditingPlayer { get; set; }
+    public ActorGuid? EditingPlayer { get; set; }
 
     [NetFieldExport("ProxyGameplayCueDamagePhysicalMagnitude", RepLayoutCmdType.Ignore)]
-    public DebuggingObject ProxyGameplayCueDamagePhysicalMagnitude { get; set; }
+    public DebuggingObject? ProxyGameplayCueDamagePhysicalMagnitude { get; set; }
 
     [NetFieldExport("EffectContext", RepLayoutCmdType.Ignore)]
-    public DebuggingObject EffectContext { get; set; }
+    public DebuggingObject? EffectContext { get; set; }
 
     [NetFieldExport("bAttachmentPlacementBlockedFront", RepLayoutCmdType.PropertyBool)]
     public bool? bAttachmentPlacementBlockedFront { get; set; }
@@ -77,5 +77,5 @@ public abstract class BaseBuild : INetFieldExportGroup
     public bool? Gnomed { get; set; }
 
     [NetFieldExport("InitialOverlappingVehicles", RepLayoutCmdType.Property)]
-    public DebuggingObject InitialOverlappingVehicles { get; set; }
+    public DebuggingObject? InitialOverlappingVehicles { get; set; }
 }

@@ -6,9 +6,9 @@ namespace Unreal.Core.Models;
 /// A Tag Container holds a collection of FGameplayTags.
 /// see https://github.com/EpicGames/UnrealEngine/blob/6c20d9831a968ad3cb156442bebb41a883e62152/Engine/Source/Runtime/GameplayTags/Classes/GameplayTagContainer.h#L275
 /// </summary>
-public class FGameplayTagContainer : IProperty, IResolvable
+public sealed class FGameplayTagContainer : IProperty, IResolvable
 {
-    public FGameplayTag[] Tags { get; private set; }
+    public FGameplayTag[] Tags { get; private set; } = [];
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/6c20d9831a968ad3cb156442bebb41a883e62152/Engine/Source/Runtime/GameplayTags/Private/GameplayTagContainer.cpp#L970
@@ -30,14 +30,11 @@ public class FGameplayTagContainer : IProperty, IResolvable
         }
     }
 
-    public void Resolve(NetGuidCache cache)
+    public void Resolve(INetGuidCache cache)
     {
-        if (Tags == null)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(cache);
 
-        for (var i = 0; i < Tags?.Length; i++)
+        for (var i = 0; i < Tags.Length; i++)
         {
             Tags[i].Resolve(cache);
         }

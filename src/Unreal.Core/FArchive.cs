@@ -32,7 +32,7 @@ public abstract class FArchive : IDisposable
     /// <summary>
     /// <see cref="NetworkReplayVersion"/> of current Archive.
     /// </summary>
-    public NetworkReplayVersion NetworkReplayVersion { get; set; }
+    public NetworkReplayVersion? NetworkReplayVersion { get; set; }
 
     /// <summary>
     /// Position in current Archive. Set with <see cref="Seek(int, SeekOrigin)"/>
@@ -306,5 +306,9 @@ public abstract class FArchive : IDisposable
 
     }
 
-    public void Dispose() => Dispose(true);
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
 }

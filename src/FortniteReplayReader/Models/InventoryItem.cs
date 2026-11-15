@@ -1,15 +1,15 @@
 ﻿namespace FortniteReplayReader.Models;
 
-public class InventoryItem
+public sealed record InventoryItem
 {
-    public int? Count { get; set; }
-    public string ItemDefinition { get; set; }
-    public ushort? OrderIndex { get; set; }
-    public float? Durability { get; set; }
-    public int? Level { get; set; }
-    public int? LoadedAmmo { get; set; }
-    public uint? A { get; set; }
-    public uint? B { get; set; }
-    public uint? C { get; set; }
-    public uint? D { get; set; }
+    public int? Count { get; init; }
+    public string? ItemDefinition { get; init; }
+    public ushort? OrderIndex { get; init; }
+    public float? Durability { get; init; }
+    public int? Level { get; init; }
+    public int? LoadedAmmo { get; init; }
+    public uint? A { get; init; }
+    public uint? B { get; init; }
+    public uint? C { get; init; }
+    public uint? D { get; init; }
 }

@@ -6,9 +6,9 @@ namespace Unreal.Core.Models;
 /// Base class of communication channels.
 /// see https://github.com/EpicGames/UnrealEngine/blob/release/Engine/Source/Runtime/Engine/Classes/Engine/Channel.h
 /// </summary>
-public class UChannel
+public sealed class UChannel
 {
-    private readonly HashSet<string> _ignore = new();
+    private readonly HashSet<string> _ignore = [];
     public ChannelName ChannelName { get; set; }
     public uint ChannelIndex { get; set; }
     public ChannelType ChannelType { get; set; }

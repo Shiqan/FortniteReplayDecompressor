@@ -1,11 +1,12 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using Unreal.Core.Contracts;
 
 namespace Unreal.Core;
 
-public sealed class CompiledLinqCache
+internal sealed class CompiledLinqCache
 {
-    private readonly Dictionary<Type, Func<IProperty>> _compiledIPropertyBuilders = new();
+    private readonly ConcurrentDictionary<Type, Func<IProperty>> _compiledIPropertyBuilders = new();
 
     private readonly KeyList<Type, Func<INetFieldExportGroup>> _compiledBuilders = new();
 
@@ -25,17 +26,9 @@ public sealed class CompiledLinqCache
 
     public INetFieldExportGroup CreateObject(int typeId) => _compiledBuilders[typeId]();
 
-
     public IProperty CreatePropertyObject(Type type)
     {
-        if (_compiledIPropertyBuilders.TryGetValue(type, out var builder))
-        {
-            return builder();
-        }
-
-        builder = CreateFunction<IProperty>(type);
-        _compiledIPropertyBuilders[type] = builder;
-
+        var builder = _compiledIPropertyBuilders.GetOrAdd(type, static t => CreateFunction<IProperty>(t));
         return builder();
     }
 

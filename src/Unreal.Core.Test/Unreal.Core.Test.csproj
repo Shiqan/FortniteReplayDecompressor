@@ -3,6 +3,9 @@
     <ProjectReference Include="..\Unreal.Core\Unreal.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.11" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="DemoFrames\demopackets-0.dump">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

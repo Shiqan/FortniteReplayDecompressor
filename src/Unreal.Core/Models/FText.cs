@@ -5,11 +5,11 @@ namespace Unreal.Core.Models;
 /// <summary>
 /// see https://github.com/EpicGames/UnrealEngine/blob/6c20d9831a968ad3cb156442bebb41a883e62152/Engine/Source/Runtime/Core/Public/Internationalization/Text.h#L325
 /// </summary>
-public class FText : IProperty
+public sealed class FText : IProperty
 {
-    public string Namespace { get; set; }
-    public string Key { get; set; }
-    public string Text { get; set; }
+    public string? Namespace { get; set; }
+    public string? Key { get; set; }
+    public string? Text { get; set; }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/6c20d9831a968ad3cb156442bebb41a883e62152/Engine/Source/Runtime/Core/Private/Internationalization/Text.cpp#L794

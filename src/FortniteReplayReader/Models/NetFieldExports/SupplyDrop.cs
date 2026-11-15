@@ -6,10 +6,10 @@ using Unreal.Core.Models.Enums;
 namespace FortniteReplayReader.Models.NetFieldExports;
 
 [NetFieldExportGroup("/Game/Athena/SupplyDrops/AthenaSupplyDrop.AthenaSupplyDrop_C", minimalParseMode: ParseMode.Full)]
-public class SupplyDrop : INetFieldExportGroup
+public sealed class SupplyDrop : INetFieldExportGroup
 {
     [NetFieldExport("RemoteRole", RepLayoutCmdType.Ignore)]
-    public object RemoteRole { get; set; }
+    public object? RemoteRole { get; set; }
 
     [NetFieldExport("ReplicatedMovement", RepLayoutCmdType.RepMovement)]
     [RepMovement(
@@ -19,7 +19,7 @@ public class SupplyDrop : INetFieldExportGroup
     public FRepMovement ReplicatedMovement { get; set; }
 
     [NetFieldExport("Role", RepLayoutCmdType.Ignore)]
-    public object Role { get; set; }
+    public object? Role { get; set; }
 
     [NetFieldExport("bDestroyed", RepLayoutCmdType.PropertyBool)]
     public bool bDestroyed { get; set; }
@@ -43,7 +43,7 @@ public class SupplyDrop : INetFieldExportGroup
     public float FallSpeed { get; set; }
 
     [NetFieldExport("LandingLocation", RepLayoutCmdType.PropertyVector)]
-    public FVector LandingLocation { get; set; }
+    public FVector? LandingLocation { get; set; }
 
     [NetFieldExport("FallHeight", RepLayoutCmdType.PropertyFloat)]
     public float FallHeight { get; set; }

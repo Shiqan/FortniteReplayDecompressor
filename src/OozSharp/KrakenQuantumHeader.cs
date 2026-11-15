@@ -2,15 +2,15 @@
 
 namespace OozSharp;
 
-public unsafe class KrakenQuantumHeader
+internal sealed unsafe class KrakenQuantumHeader
 {
-    public uint CompressedSize { get; set; }
-    public uint Checksum { get; set; }
-    public byte Flag1 { get; set; }
-    public byte Flag2 { get; set; }
+    public uint CompressedSize { get; init; }
+    public uint Checksum { get; init; }
+    public byte Flag1 { get; init; }
+    public byte Flag2 { get; init; }
 
     // Whether the whole block matched a previous block
-    public uint WholeMatchDistance { get; set; }
+    public uint WholeMatchDistance { get; init; }
 
     public KrakenQuantumHeader(byte* source, bool useChecksums, out int bytesRead)
     {

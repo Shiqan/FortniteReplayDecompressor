@@ -1,19 +1,21 @@
-﻿namespace Unreal.Core.Models;
+﻿using Unreal.Core.Models.Enums;
+
+namespace Unreal.Core.Models;
 
 /// <summary>
 /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Public/LocalFileNetworkReplayStreaming.h#L88
 /// </summary>
-public class ReplayInfo
+public sealed record ReplayInfo
 {
-    public uint LengthInMs { get; set; }
-    public uint NetworkVersion { get; set; }
-    public uint Changelist { get; set; }
-    public string FriendlyName { get; set; }
-    public DateTime Timestamp { get; set; }
-    public long TotalDataSizeInBytes { get; set; }
-    public bool IsLive { get; set; }
-    public bool IsCompressed { get; set; }
-    public bool IsEncrypted { get; set; }
-    public ReadOnlyMemory<byte> EncryptionKey { get; set; }
-    public ReplayVersionHistory FileVersion { get; set; }
+    public uint LengthInMs { get; init; }
+    public uint NetworkVersion { get; init; }
+    public uint Changelist { get; init; }
+    public string FriendlyName { get; init; } = string.Empty;
+    public DateTime Timestamp { get; init; }
+    public long TotalDataSizeInBytes { get; init; }
+    public bool IsLive { get; init; }
+    public bool IsCompressed { get; init; }
+    public bool IsEncrypted { get; init; }
+    public ReadOnlyMemory<byte> EncryptionKey { get; init; }
+    public ReplayVersionHistory FileVersion { get; init; }
 }

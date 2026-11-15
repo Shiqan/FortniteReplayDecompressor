@@ -3,20 +3,10 @@
 /// <summary>
 /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Core/Public/Math/Vector.h#L29
 /// </summary>
-public class FVector
+public sealed record FVector(double X, double Y, double Z)
 {
-    public FVector(double X, double Y, double Z)
-    {
-        this.X = X;
-        this.Y = Y;
-        this.Z = Z;
-    }
-
-    public double X { get; set; }
-    public double Y { get; set; }
-    public double Z { get; set; }
-    public int ScaleFactor { get; set; }
-    public int Bits { get; set; }
+    public int ScaleFactor { get; init; }
+    public int Bits { get; init; }
 
     public override string ToString() => $"X: {X}, Y: {Y}, Z: {Z}";
 
@@ -27,15 +17,8 @@ public class FVector
 
     public static FVector operator -(FVector v1, FVector v2) => new(v1.X - v2.X, v1.Y - v2.Y, v1.Z - v2.Z);
 
-    public static bool operator ==(FVector v1, FVector v2) => v1?.X == v2?.X && v1?.Y == v2?.Y && v1?.Z == v2?.Z;
+    public bool Equals(FVector? other) =>
+        other is not null && X == other.X && Y == other.Y && Z == other.Z;
 
-    public static bool operator !=(FVector v1, FVector v2) => v1?.X != v2?.X || v1?.Y != v2?.Y || v1?.Z != v2?.Z;
-
-    public override bool Equals(object obj)
-    {
-        var other = obj as FVector;
-        return X == other?.X && Y == other?.Y && Z == other?.Z;
-    }
-
-    public override int GetHashCode() => X.GetHashCode() ^ Y.GetHashCode() ^ Z.GetHashCode();
+    public override int GetHashCode() => HashCode.Combine(X, Y, Z);
 }

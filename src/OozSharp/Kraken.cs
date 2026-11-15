@@ -15,6 +15,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using OozSharp.Contracts;
 using OozSharp.Exceptions;
 using OozSharp.Extensions;
 
@@ -23,7 +24,7 @@ namespace OozSharp;
 /// <summary>
 /// Oodle Kraken decompression
 /// </summary>
-public unsafe class Kraken
+public sealed unsafe class Kraken : IKrakenDecompressor
 {
     /// <summary>
     /// Decompression for the <paramref name="compressedInput"/>.
@@ -33,6 +34,13 @@ public unsafe class Kraken
     /// <returns>Decompressed byte[]</returns>
     public ReadOnlyMemory<byte> Decompress(ReadOnlySpan<byte> compressedInput, int uncompressedSize)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(uncompressedSize);
+
+        if (uncompressedSize == 0)
+        {
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
         using var decoder = new KrakenDecoder();
 
         var decompressedBuffer = new byte[uncompressedSize];
@@ -69,19 +77,21 @@ public unsafe class Kraken
     {
         var sourceIn = source;
         var sourceEnd = source + sourceBytesleft;
-        if ((destinationOffset & 0x3FFFF) == 0)
+        if ((destinationOffset & 0x3FFFF) == 0 || decoder.Header is null)
         {
             decoder.Header = new KrakenHeader(source);
 
             source += 2;
         }
 
+        var header = decoder.Header;
+
         // Only need Mermaid for Fortnite
         //"Oodle initializing compressor with Mermaid, level Normal, SpaceSpeed tradeoff 256"
-        var isKrakenDecoder = decoder.Header.DecoderType == DecoderTypes.Mermaid;
+        var isKrakenDecoder = header.DecoderType == DecoderTypes.Mermaid;
         var destinationBytesLeft = Math.Min(isKrakenDecoder ? 0x40000 : 0x4000, remainingDestinationBytes);
 
-        if (decoder.Header.Uncompressed)
+        if (header.Uncompressed)
         {
             if (sourceEnd - source < destinationBytesLeft)
             {
@@ -102,12 +112,12 @@ public unsafe class Kraken
 
         if (isKrakenDecoder)
         {
-            quantumHeader = new KrakenQuantumHeader(source, decoder.Header.UseChecksums, out var bytesRead);
+            quantumHeader = new KrakenQuantumHeader(source, header.UseChecksums, out var bytesRead);
             source += bytesRead;
         }
         else
         {
-            throw new DecoderException($"Decoder type {decoder.Header.DecoderType} not supported");
+            throw new DecoderException($"Decoder type {header.DecoderType} not supported");
         }
 
         if (source > sourceEnd)
@@ -152,7 +162,7 @@ public unsafe class Kraken
             return true;
         }
 
-        if (decoder.Header.UseChecksums)
+        if (header.UseChecksums)
         {
             var checksum = GetCrc(source, quantumHeader.CompressedSize) & 0xFFFFFF;
 
@@ -264,7 +274,6 @@ public unsafe class Kraken
         var chunkHeader = 0;
         var destinationCount = 0;
         var sourceUsed = 0;
-        var writtenBytes = 0;
 
         while (destinationEnd - destination != 0)
         {
@@ -282,14 +291,7 @@ public unsafe class Kraken
             if (!((chunkHeader & 0x800000) > 0))
             {
                 //Stored without any match copying.
-                var outDestination = destination;
-
                 throw new NotImplementedException("src_used = Kraken_DecodeBytes(&out, src, src_end, &written_bytes, dst_count, false, temp, temp_end);");
-
-                if (sourceUsed < 0 || writtenBytes != destinationCount)
-                {
-                    return -1;
-                }
             }
             else
             {

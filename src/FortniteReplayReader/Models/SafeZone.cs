@@ -3,15 +3,16 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class SafeZone
+public sealed record SafeZone
 {
     public SafeZone()
     {
-
     }
 
     public SafeZone(SafeZoneIndicator safeZone)
     {
+        ArgumentNullException.ThrowIfNull(safeZone);
+
         Radius = safeZone.Radius;
         StartShrinkTime = safeZone.SafeZoneStartShrinkTime;
         FinishShrinkTime = safeZone.SafeZoneFinishShrinkTime;
@@ -23,16 +24,16 @@ public class SafeZone
         NextNextCenter = safeZone.NextNextCenter;
     }
 
-    public float Radius { get; set; }
-    public float StartShrinkTime { get; set; }
-    public float FinishShrinkTime { get; set; }
+    public float Radius { get; init; }
+    public float StartShrinkTime { get; init; }
+    public float FinishShrinkTime { get; init; }
 
-    public float LastRadius { get; set; }
-    public FVector LastCenter { get; set; }
+    public float LastRadius { get; init; }
+    public FVector? LastCenter { get; init; }
 
-    public float NextRadius { get; set; }
-    public FVector NextCenter { get; set; }
+    public float NextRadius { get; init; }
+    public FVector? NextCenter { get; init; }
 
-    public float NextNextRadius { get; set; }
-    public FVector NextNextCenter { get; set; }
+    public float NextNextRadius { get; init; }
+    public FVector? NextNextCenter { get; init; }
 }

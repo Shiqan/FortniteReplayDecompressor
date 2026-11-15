@@ -7,7 +7,7 @@ namespace Unreal.Core.Models;
 /// Games can subclass this structure and add game-specific information
 /// It is passed throughout effect execution so it is a great place to track transient information about an execution
 /// </summary>
-public class FGameplayEffectContextHandle : IProperty
+public sealed class FGameplayEffectContextHandle : IProperty
 {
     /// <summary>
     /// Instigator actor, the actor that owns the ability system component
@@ -32,17 +32,17 @@ public class FGameplayEffectContextHandle : IProperty
     /// <summary>
     /// Actors referenced by this context
     /// </summary>
-    public ActorGuid[] Actors { get; private set; }
+    public ActorGuid[] Actors { get; private set; } = [];
 
     /// <summary>
     /// Trace information
     /// </summary>
-    public FHitResult HitResult { get; private set; }
+    public FHitResult? HitResult { get; private set; }
 
     /// <summary>
     /// Stored origin, may be invalid if bHasWorldOrigin is false
     /// </summary>
-    public FVector WorldOrigin { get; private set; }
+    public FVector? WorldOrigin { get; private set; }
 
     public bool bHasWorldOrigin { get; private set; }
 

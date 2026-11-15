@@ -1,7 +1,7 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Reflection;
-using System.Reflection.Emit;
-using Unreal.Core.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using Unreal.Core.Contracts;
 using Unreal.Core.Models;
 using Unreal.Core.Models.Enums;
@@ -9,340 +9,108 @@ using Unreal.Core.Models.Enums;
 namespace Unreal.Core;
 
 /// <summary>
-/// Responsible for parsing received properties to the correct <see cref="Type"/> and setting the parsed value on the created object.
-/// Only parses the properties marked with <see cref="NetFieldExportAttribute"/>.
+/// Reads properties of ExportGroups using Reflection, Attributes, and <see cref="INetFieldTypeRegistry"/>.
 /// </summary>
-public class NetFieldParser
+public sealed class NetFieldParser : INetFieldParser
 {
-    private readonly NetGuidCache GuidCache;
-    public HashSet<string> PlayerControllerGroups { get; private set; } = new();
-
-    //private readonly Dictionary<string, NetFieldGroupInfo> _netFieldGroups = new();
-    private readonly KeyList<string, NetFieldGroupInfo> NetFieldGroups = new();
+    private readonly INetGuidCache _guidCache;
+    private readonly NetFieldTypeRegistry _typeRegistry;
     private readonly SingleInstanceExport[] _objects;
-    private readonly Dictionary<Type, RepLayoutCmdType> _primitiveTypeLayout = new();
-    private readonly Dictionary<string, ClassNetCacheInfo> _classNetCacheToNetFieldGroup = new();
-    private readonly CompiledLinqCache _linqCache = new();
+    private readonly Dictionary<string, NetFieldTypeRegistry.NetFieldGroupInfo> _prefixAliases = [];
+    private readonly HashSet<string> _noPrefixMatch = [];
 
-    // Groups registered by path prefix. A matching path is added to NetFieldGroups as an alias on first use.
-    private readonly List<(string Prefix, NetFieldGroupInfo Info)> _prefixGroups = new();
-    private readonly HashSet<string> _noPrefixMatch = new();
+    /// <inheritdoc />
+    public IReadOnlySet<string> PlayerControllerGroups => _typeRegistry.PlayerControllerGroups;
 
     /// <summary>
-    /// Create a NetFieldParser, which will load all <see cref="NetFieldExportGroup"/> in the <see cref="AppDomain.CurrentDomain"/>.
+    /// Initializes a new instance of <see cref="NetFieldParser"/> using an immutable <see cref="INetFieldTypeRegistry"/>.
     /// </summary>
-    /// <param name="cache">Instance of NetGuidCache, used to resolve netguids to their string value.</param>
-    /// <param name="mode"></param>
-    /// <param name="assemblyNameFilter">Found assemblies should contain this string.</param>
-    /// <param name="ignoredTypes">
-    /// Export group types that are not parsed even if their parse mode would allow it. The parser skips their data completely,
-    /// which saves time if the data is not needed (for example health or damage cues).
-    /// </param>
-    public NetFieldParser(NetGuidCache cache, ParseMode mode, string assemblyNameFilter = "ReplayReader", IReadOnlySet<Type>? ignoredTypes = null)
+    [ActivatorUtilitiesConstructor]
+    public NetFieldParser(INetGuidCache cache, INetFieldTypeRegistry typeRegistry)
     {
-        GuidCache = cache;
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(typeRegistry);
 
-        var types = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => a.FullName.Contains(assemblyNameFilter) || a.FullName.Contains("Unreal.Core"))
-            .SelectMany(i => i.GetTypes())
-            .ToList();
-
-        // Add all netfieldexportgroups
-        var netFields = types.Where(c => c.GetCustomAttribute<NetFieldExportGroupAttribute>() != null);
-        foreach (var type in netFields)
+        if (typeRegistry is not NetFieldTypeRegistry concreteRegistry)
         {
-            if (ignoredTypes?.Contains(type) == true)
-            {
-                continue;
-            }
-
-            var attribute = type.GetCustomAttribute<NetFieldExportGroupAttribute>();
-            if (attribute.MinimalParseMode <= mode)
-            {
-                var info = new NetFieldGroupInfo
-                {
-                    Type = type,
-                    TypeId = _linqCache.AddExportType(type),
-                };
-
-                NetFieldGroups.Add(attribute.Path, info);
-                AddNetFieldInfo(type, info, mode);
-            }
+            throw new ArgumentException($"Expected an instance of {nameof(NetFieldTypeRegistry)}.", nameof(typeRegistry));
         }
 
-        // Add all groups matched by path prefix
-        var prefixFields = types.Where(c => c.GetCustomAttribute<NetFieldExportGroupPrefixAttribute>() != null);
-        foreach (var type in prefixFields)
-        {
-            if (ignoredTypes?.Contains(type) == true)
-            {
-                continue;
-            }
-
-            var attribute = type.GetCustomAttribute<NetFieldExportGroupPrefixAttribute>();
-            if (attribute.MinimalParseMode <= mode)
-            {
-                var info = new NetFieldGroupInfo
-                {
-                    Type = type,
-                    TypeId = _linqCache.AddExportType(type),
-                };
-
-                AddNetFieldInfo(type, info, mode);
-                _prefixGroups.Add((attribute.Prefix, info));
-            }
-        }
-
-        // Add all subgroups
-        var netSubFields = types.Where(c => c.GetCustomAttribute<NetFieldExportSubGroupAttribute>() != null);
-        foreach (var type in netSubFields)
-        {
-            var attribute = type.GetCustomAttribute<NetFieldExportSubGroupAttribute>();
-            if (attribute.MinimalParseMode <= mode && NetFieldGroups.TryGetValue(attribute.Path, out var info))
-            {
-                AddNetFieldInfo(type, info, mode);
-            }
-        }
-
-        // ClassNetCaches
-        var classNetCaches = types.Where(c => c.GetCustomAttribute<NetFieldExportClassNetCacheAttribute>() != null);
-        foreach (var type in classNetCaches)
-        {
-            var attribute = type.GetCustomAttribute<NetFieldExportClassNetCacheAttribute>();
-            if (attribute.MinimalParseMode <= mode)
-            {
-                var info = new ClassNetCacheInfo();
-                AddClassNetInfo(type, info);
-                _classNetCacheToNetFieldGroup[attribute.Path] = info;
-            }
-        }
-
-        // PlayerControllers
-        var controllers = types.Where(c => c.GetCustomAttribute<PlayerControllerAttribute>() != null);
-        foreach (var type in controllers)
-        {
-            var attribute = type.GetCustomAttribute<PlayerControllerAttribute>();
-            PlayerControllerGroups.Add(attribute.Path);
-        }
-
-        // Type layout for dynamic arrays
-        _primitiveTypeLayout.Add(typeof(bool), RepLayoutCmdType.PropertyBool);
-        _primitiveTypeLayout.Add(typeof(byte), RepLayoutCmdType.PropertyByte);
-        _primitiveTypeLayout.Add(typeof(ushort), RepLayoutCmdType.PropertyUInt16);
-        _primitiveTypeLayout.Add(typeof(int), RepLayoutCmdType.PropertyInt);
-        _primitiveTypeLayout.Add(typeof(uint), RepLayoutCmdType.PropertyUInt32);
-        _primitiveTypeLayout.Add(typeof(ulong), RepLayoutCmdType.PropertyUInt64);
-        _primitiveTypeLayout.Add(typeof(float), RepLayoutCmdType.PropertyFloat);
-        _primitiveTypeLayout.Add(typeof(string), RepLayoutCmdType.PropertyString);
-        _primitiveTypeLayout.Add(typeof(object), RepLayoutCmdType.Ignore);
-
-        // Allows deserializing type arrays
-        var iPropertyTypes = types.Where(x => typeof(IProperty).IsAssignableFrom(x) && !x.IsInterface && !x.IsAbstract);
-        foreach (var iPropertyType in iPropertyTypes)
-        {
-            _primitiveTypeLayout.Add(iPropertyType, RepLayoutCmdType.Property);
-        }
-
-        //Load object instances
-        _objects = new SingleInstanceExport[_linqCache.TotalTypes];
-
-        IEnumerable<NetFieldGroupInfo> allGroups = Enumerable.Range(0, NetFieldGroups.Length).Select(i => NetFieldGroups[i]).Concat(_prefixGroups.Select(p => p.Info));
-        foreach (var group in allGroups)
-        {
-            _objects[group.TypeId] = new SingleInstanceExport
-            {
-                Instance = (INetFieldExportGroup)Activator.CreateInstance(group.Type),
-                ChangedProperties = new List<NetFieldInfo>(group.Properties.Length),
-            };
-        }
+        _guidCache = cache;
+        _typeRegistry = concreteRegistry;
+        _objects = CreateSingleInstanceCache(_typeRegistry);
     }
 
     /// <summary>
-    /// Adds <paramref name="group"/> as an alias of the first prefix group it starts with.
+    /// Initializes a new instance of <see cref="NetFieldParser"/> by registering types from the given <paramref name="assembly"/>.
     /// </summary>
-    /// <returns>true if a prefix group matched</returns>
-    private bool TryAddPrefixAlias(string group)
+    public NetFieldParser(INetGuidCache cache, ParseMode mode, Assembly assembly, IReadOnlySet<Type>? ignoredTypes = null)
+        : this(cache, NetFieldTypeRegistry.FromAssemblies([assembly ?? throw new ArgumentNullException(nameof(assembly))], mode, ignoredTypes))
     {
-        if (_prefixGroups.Count == 0 || string.IsNullOrEmpty(group) || _noPrefixMatch.Contains(group))
-        {
-            return false;
-        }
-
-        foreach ((string prefix, NetFieldGroupInfo info) in _prefixGroups)
-        {
-            if (group.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                NetFieldGroups.Add(group, info);
-                return true;
-            }
-        }
-
-        _noPrefixMatch.Add(group);
-        return false;
     }
 
-    private bool TryGetGroup(string group, [NotNullWhen(returnValue: true)] out NetFieldGroupInfo? info)
+    /// <summary>
+    /// Initializes a new instance of <see cref="NetFieldParser"/> using an explicit set of <paramref name="types"/>.
+    /// </summary>
+    public NetFieldParser(INetGuidCache cache, ParseMode mode, IEnumerable<Type> types, IReadOnlySet<Type>? ignoredTypes = null)
+        : this(cache, new NetFieldTypeRegistry(types ?? throw new ArgumentNullException(nameof(types)), mode, ignoredTypes))
     {
-        if (NetFieldGroups.TryGetValue(group, out info))
+    }
+
+    private static SingleInstanceExport[] CreateSingleInstanceCache(NetFieldTypeRegistry registry)
+    {
+        var objects = new SingleInstanceExport[registry.LinqCache.TotalTypes];
+        foreach (var group in registry.NetFieldGroups.ToDictionary(k => k, v => v).Values)
         {
+            objects[group.TypeId] = new SingleInstanceExport(registry.LinqCache.CreateObject(group.TypeId));
+        }
+
+        return objects;
+    }
+
+    /// <summary>
+    /// Returns whether the specified <paramref name="group"/> is registered to be parsed.
+    /// </summary>
+    public bool WillReadType(string group) => TryGetGroup(group, out _);
+
+    /// <summary>
+    /// Returns whether the specified ClassNetCache <paramref name="group"/> is registered to be parsed.
+    /// </summary>
+    public bool WillReadClassNetCache(string group) => _typeRegistry.WillReadClassNetCache(group);
+
+    /// <inheritdoc />
+    public bool TryGetClassNetCacheProperty(string property, string group, out ClassNetCachePropertyMetadata metadata)
+    {
+        if (TryGetClassNetCachePropertyInfo(property, group, out var info))
+        {
+            metadata = new ClassNetCachePropertyMetadata(
+                info.Name,
+                info.PathName,
+                info.EnablePropertyChecksum,
+                info.IsFunction,
+                info.IsCustomStruct);
             return true;
         }
 
-        return TryAddPrefixAlias(group) && NetFieldGroups.TryGetValue(group, out info);
-    }
-
-    /// <summary>
-    /// https://codeblog.jonskeet.uk/2008/08/09/making-reflection-fly-and-exploring-delegates/
-    /// </summary>
-    private static Action<INetFieldExportGroup, object> CreateSetter(PropertyInfo propertyInfo)
-    {
-        var field = GetBackingField(propertyInfo);
-
-        var methodName = field.ReflectedType.FullName + ".set_" + field.Name;
-        var setterMethod = new DynamicMethod(methodName, null, new Type[2] { typeof(INetFieldExportGroup), typeof(object) }, true);
-        var gen = setterMethod.GetILGenerator();
-        if (field.IsStatic)
-        {
-            gen.Emit(OpCodes.Ldarg_1);
-            gen.Emit(OpCodes.Stsfld, field);
-        }
-        else
-        {
-            gen.Emit(OpCodes.Ldarg_0);
-            gen.Emit(OpCodes.Ldarg_1);
-            gen.Emit(OpCodes.Unbox_Any, field.FieldType);
-            gen.Emit(OpCodes.Stfld, field);
-        }
-        gen.Emit(OpCodes.Ret);
-
-        return (Action<INetFieldExportGroup, object>)setterMethod.CreateDelegate(typeof(Action<INetFieldExportGroup, object>));
-
-        FieldInfo GetBackingField(PropertyInfo property)
-        {
-            return property.DeclaringType.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
-        }
-    }
-
-    private void AddNetFieldInfo(Type type, NetFieldGroupInfo info, ParseMode mode)
-    {
-        foreach (var property in type.GetProperties())
-        {
-            var netFieldExportAttribute = property.GetCustomAttribute<NetFieldExportAttribute>();
-            var handleAttribute = property.GetCustomAttribute<NetFieldExportHandleAttribute>();
-
-            if (netFieldExportAttribute == null && handleAttribute == null)
-            {
-                continue;
-            }
-
-            if (netFieldExportAttribute != null && netFieldExportAttribute.MinimalParseMode != null && netFieldExportAttribute.MinimalParseMode > mode)
-            {
-                continue;
-            }
-
-            if (handleAttribute != null && handleAttribute.MinimalParseMode != null && handleAttribute.MinimalParseMode > mode)
-            {
-                continue;
-            }
-
-            int? elementTypeId = null;
-            if (property.PropertyType.IsArray)
-            {
-                var elementType = property.PropertyType.GetElementType();
-
-                if (typeof(INetFieldExportGroup).IsAssignableFrom(elementType))
-                {
-                    elementTypeId = _linqCache.AddExportType(elementType);
-                }
-            }
-
-            var netFieldInfo = new NetFieldInfo
-            {
-                MovementAttribute = property.GetCustomAttribute<RepMovementAttribute>(),
-                PropertyInfo = property,
-                ElementTypeId = elementTypeId
-            };
-
-            if (property.PropertyType.IsEnum)
-            {
-                netFieldInfo.DefaultValue = Enum.GetValues(property.PropertyType).Cast<int>().Max();
-            }
-            else if (property.PropertyType.IsValueType)
-            {
-                netFieldInfo.DefaultValue = Activator.CreateInstance(property.PropertyType);
-            }
-
-            if (netFieldExportAttribute != null)
-            {
-                netFieldInfo.Attribute = netFieldExportAttribute;
-                info.Properties.Add(netFieldExportAttribute.Name, netFieldInfo);
-            }
-            else
-            {
-                info.UsesHandles = true;
-                netFieldInfo.Attribute = handleAttribute;
-                info.Handles.Add(handleAttribute.Handle, netFieldInfo);
-            }
-        }
-    }
-
-    private void AddClassNetInfo(Type type, ClassNetCacheInfo info)
-    {
-        foreach (var property in type.GetProperties())
-        {
-            var structAttribute = property.GetCustomAttribute<NetFieldExportRPCAttribute>();
-            if (structAttribute != null)
-            {
-                info.Properties[structAttribute.Name] = new ClassNetCachePropertyInfo()
-                {
-                    PropertyInfo = property,
-                    Name = structAttribute.Name,
-                    PathName = structAttribute.PathName,
-                    IsFunction = structAttribute.IsFunction,
-                    EnablePropertyChecksum = structAttribute.EnablePropertyChecksum,
-                    IsCustomStruct = structAttribute.CustomStruct
-                };
-            }
-        }
-    }
-
-    /// <summary>
-    /// Returns whether or not this <paramref name="group"/> is marked to be parsed.
-    /// </summary>
-    /// <param name="group"></param>
-    /// <returns>true if group should be parsed further, false otherwise</returns>
-    public bool WillReadType(string group) => TryGetGroup(group, out var _);
-
-    /// <summary>
-    /// Returns whether or not this <paramref name="group"/> is marked to be parsed.
-    /// </summary>
-    /// <param name="group"></param>
-    /// <returns>true if group should be parsed further, false otherwise</returns>
-    public bool WillReadClassNetCache(string group) => _classNetCacheToNetFieldGroup.ContainsKey(group);
-
-    /// <summary>
-    /// Returns whether or not the property of this classnetcache was found.
-    /// </summary>
-    /// <param name="group"></param>
-    /// <returns>true if classnetcache property was found, false otherwise</returns>
-    public bool TryGetClassNetCacheProperty(string property, string group, [NotNullWhen(returnValue: true)] out ClassNetCachePropertyInfo? info)
-    {
-        info = null;
-        if (_classNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo))
-        {
-            return groupInfo.Properties.TryGetValue(property, out info);
-        }
+        metadata = default;
         return false;
     }
 
-    /// <summary>
-    /// Tries to read the property and update the value accordingly.
-    /// </summary>
-    /// <param name="obj"></param>
-    /// <param name="export"></param>
-    /// <param name="handle"></param>
-    /// <param name="exportGroup"></param>
-    /// <param name="netBitReader"></param>
+    internal bool TryGetClassNetCachePropertyInfo(
+        string property,
+        string group,
+        [NotNullWhen(true)] out NetFieldTypeRegistry.ClassNetCachePropertyInfo? info)
+    {
+        if (_typeRegistry.ClassNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo))
+        {
+            return groupInfo.Properties.TryGetValue(property, out info);
+        }
+
+        info = null;
+        return false;
+    }
+
+    /// <inheritdoc />
     public bool ReadField(INetFieldExportGroup obj, NetFieldExport export, uint handle, NetFieldExportGroup exportGroup, NetBitReader netBitReader, bool singleInstance = true)
     {
         if (export.PropertyId == -2 || exportGroup.GroupId == -2)
@@ -352,17 +120,17 @@ public class NetFieldParser
 
         if (exportGroup.GroupId == -1)
         {
-            if (!NetFieldGroups.TryGetIndex(exportGroup.PathName, out var groupIndex) &&
-                !(TryAddPrefixAlias(exportGroup.PathName) && NetFieldGroups.TryGetIndex(exportGroup.PathName, out groupIndex)))
+            if (!TryGetGroup(exportGroup.PathName, out var resolvedGroup))
             {
                 exportGroup.GroupId = -2;
                 return false;
             }
-            exportGroup.GroupId = groupIndex;
+
+            exportGroup.GroupId = resolvedGroup.GroupIndex;
         }
 
-        var netGroupInfo = NetFieldGroups[exportGroup.GroupId];
-        NetFieldInfo netFieldInfo;
+        var netGroupInfo = _typeRegistry.NetFieldGroups[exportGroup.GroupId];
+        NetFieldTypeRegistry.NetFieldInfo? netFieldInfo;
         if (netGroupInfo.UsesHandles)
         {
             if (!netGroupInfo.Handles.TryGetValue(handle, out netFieldInfo))
@@ -375,7 +143,7 @@ public class NetFieldParser
             var propertyIndex = export.PropertyId;
             if (export.PropertyId == -1)
             {
-                if (!netGroupInfo.Properties.TryGetIndex(export.Name, out propertyIndex))
+                if (export.Name is null || !netGroupInfo.Properties.TryGetIndex(export.Name, out propertyIndex))
                 {
                     export.PropertyId = -2;
                     return false;
@@ -391,21 +159,109 @@ public class NetFieldParser
         return true;
     }
 
-    private void SetType(INetFieldExportGroup obj, NetFieldInfo netFieldInfo, NetFieldGroupInfo groupInfo, NetFieldExportGroup exportGroup, NetBitReader netBitReader, bool singleInstance)
+    /// <inheritdoc />
+    public INetFieldExportGroup? CreateType(string group)
+    {
+        if (!TryGetGroup(group, out var exportGroup))
+        {
+            return null;
+        }
+
+        var cachedEntry = _objects[exportGroup.TypeId];
+
+        for (var i = 0; i < cachedEntry.ChangedProperties.Count; i++)
+        {
+            var fieldInfo = cachedEntry.ChangedProperties[i];
+            fieldInfo.SetMethod(cachedEntry.Instance, fieldInfo.DefaultValue);
+        }
+
+        cachedEntry.ChangedProperties.Clear();
+        return cachedEntry.Instance;
+    }
+
+    /// <inheritdoc />
+    public IProperty? CreatePropertyType(string group, string propertyName)
+    {
+        if (_typeRegistry.ClassNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo) &&
+            groupInfo.Properties.TryGetValue(propertyName, out var fieldInfo))
+        {
+            return CreatePropertyInstance(fieldInfo.PropertyInfo.PropertyType);
+        }
+
+        return null;
+    }
+
+    private IProperty CreatePropertyInstance(Type propertyType)
+    {
+        if (propertyType == typeof(DebuggingObject))
+        {
+            return new DebuggingObject(_typeRegistry.PropertyTypes);
+        }
+
+        return _typeRegistry.LinqCache.CreatePropertyObject(propertyType);
+    }
+
+    private bool TryGetGroup(string group, [NotNullWhen(true)] out NetFieldTypeRegistry.NetFieldGroupInfo? info)
+    {
+        if (_typeRegistry.NetFieldGroups.TryGetValue(group, out info))
+        {
+            return true;
+        }
+
+        if (_prefixAliases.TryGetValue(group, out info))
+        {
+            return true;
+        }
+
+        return TryAddPrefixAlias(group, out info);
+    }
+
+    private bool TryAddPrefixAlias(string group, [NotNullWhen(true)] out NetFieldTypeRegistry.NetFieldGroupInfo? info)
+    {
+        if (_typeRegistry.PrefixGroups.Count == 0 || string.IsNullOrEmpty(group) || _noPrefixMatch.Contains(group))
+        {
+            info = null;
+            return false;
+        }
+
+        foreach (var (prefix, groupInfo) in _typeRegistry.PrefixGroups)
+        {
+            if (group.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                _prefixAliases[group] = groupInfo;
+                info = groupInfo;
+                return true;
+            }
+        }
+
+        _noPrefixMatch.Add(group);
+        info = null;
+        return false;
+    }
+
+    private void SetType(
+        INetFieldExportGroup obj,
+        NetFieldTypeRegistry.NetFieldInfo netFieldInfo,
+        NetFieldTypeRegistry.NetFieldGroupInfo groupInfo,
+        NetFieldExportGroup exportGroup,
+        NetBitReader netBitReader,
+        bool singleInstance)
     {
         var data = netFieldInfo.Attribute.Type switch
         {
             RepLayoutCmdType.DynamicArray => ReadArrayField(exportGroup, netFieldInfo, groupInfo, netBitReader),
-            RepLayoutCmdType.RepMovement => netFieldInfo.MovementAttribute != null ? netBitReader.SerializeRepMovement(
-                locationQuantizationLevel: netFieldInfo.MovementAttribute.LocationQuantizationLevel,
-                rotationQuantizationLevel: netFieldInfo.MovementAttribute.RotationQuantizationLevel,
-                velocityQuantizationLevel: netFieldInfo.MovementAttribute.VelocityQuantizationLevel)
+            RepLayoutCmdType.RepMovement => netFieldInfo.MovementAttribute != null
+                ? netBitReader.SerializeRepMovement(
+                    locationQuantizationLevel: netFieldInfo.MovementAttribute.LocationQuantizationLevel,
+                    rotationQuantizationLevel: netFieldInfo.MovementAttribute.RotationQuantizationLevel,
+                    velocityQuantizationLevel: netFieldInfo.MovementAttribute.VelocityQuantizationLevel)
                 // TODO: support custom FEngineNetworkCustomVersion::Guid
                 : netBitReader.SerializeRepMovement(
                     rotationQuantizationLevel: (netBitReader.NetworkReplayVersion != null
                         && (netBitReader.NetworkReplayVersion.Changelist >= 54618515u
                             || (netBitReader.NetworkReplayVersion.Branch?.Contains("+Release-41.") ?? false)))
-                        ? RotatorQuantization.ShortComponents : RotatorQuantization.ByteComponents),
+                        ? RotatorQuantization.ShortComponents
+                        : RotatorQuantization.ByteComponents),
             _ => ReadDataType(netFieldInfo.Attribute.Type, netBitReader, netFieldInfo.PropertyInfo.PropertyType),
         };
 
@@ -414,11 +270,6 @@ public class NetFieldParser
             if (singleInstance)
             {
                 _objects[groupInfo.TypeId].ChangedProperties.Add(netFieldInfo);
-            }
-
-            if (netFieldInfo.SetMethod == null)
-            {
-                netFieldInfo.SetMethod = CreateSetter(netFieldInfo.PropertyInfo);
             }
 
             netFieldInfo.SetMethod(obj, data);
@@ -432,9 +283,10 @@ public class NetFieldParser
         switch (replayout)
         {
             case RepLayoutCmdType.Property:
-                data = _linqCache.CreatePropertyObject(objectType);
-                (data as IProperty)?.Serialize(netBitReader);
-                (data as IResolvable)?.Resolve(GuidCache);
+                var property = CreatePropertyInstance(objectType);
+                property.Serialize(netBitReader);
+                (property as IResolvable)?.Resolve(_guidCache);
+                data = property;
                 break;
             case RepLayoutCmdType.PropertyBool:
                 data = netBitReader.SerializePropertyBool();
@@ -509,7 +361,7 @@ public class NetFieldParser
                 data = netBitReader.SerializePropertyVector2D();
                 break;
             default:
-                netBitReader.Seek(netBitReader.GetBitsLeft(), System.IO.SeekOrigin.Current);
+                netBitReader.Seek(netBitReader.GetBitsLeft(), SeekOrigin.Current);
                 break;
         }
 
@@ -519,27 +371,33 @@ public class NetFieldParser
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/5677c544747daa1efc3b5ede31642176644518a6/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L3141
     /// </summary>
-    private Array ReadArrayField(NetFieldExportGroup netfieldExportGroup, NetFieldInfo fieldInfo, NetFieldGroupInfo groupInfo, NetBitReader netBitReader)
+    private Array? ReadArrayField(
+        NetFieldExportGroup netfieldExportGroup,
+        NetFieldTypeRegistry.NetFieldInfo fieldInfo,
+        NetFieldTypeRegistry.NetFieldGroupInfo groupInfo,
+        NetBitReader netBitReader)
     {
         var arrayIndexes = netBitReader.ReadIntPacked();
 
         var elementType = fieldInfo.PropertyInfo.PropertyType.GetElementType();
+        if (elementType is null)
+        {
+            return null;
+        }
+
         var replayout = RepLayoutCmdType.Ignore;
         var isGroupType = elementType == groupInfo.Type || elementType == groupInfo.Type.BaseType;
+        NetFieldTypeRegistry.NetFieldGroupInfo? activeGroupInfo = groupInfo;
 
         if (!isGroupType)
         {
-            groupInfo = null;
+            activeGroupInfo = null;
 
-            if (!_primitiveTypeLayout.TryGetValue(elementType, out replayout))
+            if (!_typeRegistry.PrimitiveTypeLayout.TryGetValue(elementType, out replayout) ||
+                replayout == RepLayoutCmdType.Ignore)
             {
-                replayout = RepLayoutCmdType.Ignore;
+                return null;
             }
-        }
-
-        if (replayout == RepLayoutCmdType.Ignore)
-        {
-            return null;
         }
 
         var arr = Array.CreateInstance(elementType, arrayIndexes);
@@ -561,8 +419,6 @@ public class NetFieldParser
 
                     if (terminator != 0x00)
                     {
-                        //Log error
-
                         return arr;
                     }
                 }
@@ -575,15 +431,14 @@ public class NetFieldParser
 
             if (index >= arrayIndexes)
             {
-                //Log error
                 return arr;
             }
 
             object? data = null;
 
-            if (isGroupType)
+            if (isGroupType && fieldInfo.ElementTypeId is int elementTypeId)
             {
-                data = _linqCache.CreateObject(fieldInfo.ElementTypeId.Value);
+                data = _typeRegistry.LinqCache.CreateObject(elementTypeId);
             }
 
             while (true)
@@ -620,9 +475,9 @@ public class NetFieldParser
                 {
                     netBitReader.SetTempEnd((int)numBits, FBitArchiveEndIndex.READ_ARRAY_FIELD);
 
-                    if (groupInfo != null)
+                    if (activeGroupInfo is not null && data is INetFieldExportGroup nestedGroup)
                     {
-                        ReadField((INetFieldExportGroup)data, export, handle, netfieldExportGroup, netBitReader, singleInstance: false);
+                        ReadField(nestedGroup, export, handle, netfieldExportGroup, netBitReader, singleInstance: false);
                     }
                     else
                     {
@@ -639,85 +494,9 @@ public class NetFieldParser
         }
     }
 
-    /// <summary>
-    /// Create the object associated with the NetFieldExportGroup.
-    /// </summary>
-    /// <param name="group"></param>
-    /// <returns></returns>
-    public INetFieldExportGroup? CreateType(string group)
+    private sealed class SingleInstanceExport(INetFieldExportGroup instance)
     {
-        if (!TryGetGroup(group, out var exportGroup))
-        {
-            return null;
-        }
-
-        var cachedEntry = _objects[exportGroup.TypeId];
-
-        for (var i = 0; i < cachedEntry.ChangedProperties.Count; i++)
-        {
-            var fieldInfo = cachedEntry.ChangedProperties[i];
-            fieldInfo.SetMethod(cachedEntry.Instance, fieldInfo.DefaultValue);
-        }
-
-        cachedEntry.ChangedProperties.Clear();
-        return cachedEntry.Instance;
-    }
-
-    /// <summary>
-    /// Create the object associated with the property that should be read.
-    /// Used as a workaround for RPC structs.
-    /// </summary>
-    public IProperty? CreatePropertyType(string group, string propertyName)
-    {
-        if (_classNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo))
-        {
-            if (groupInfo.Properties.TryGetValue(propertyName, out var fieldInfo))
-            {
-                return _linqCache.CreatePropertyObject(fieldInfo.PropertyInfo.PropertyType);
-            }
-        }
-        return null;
-    }
-
-    private sealed class NetFieldGroupInfo
-    {
-        public Type Type { get; set; }
-        public int TypeId { get; set; }
-        public bool UsesHandles { get; set; }
-        public KeyList<string, NetFieldInfo> Properties { get; set; } = new();
-        public Dictionary<uint, NetFieldInfo> Handles { get; set; } = new();
-    }
-
-    private sealed class NetFieldInfo
-    {
-        public RepMovementAttribute? MovementAttribute { get; set; }
-        public NetFieldAttribute Attribute { get; set; }
-        public PropertyInfo PropertyInfo { get; set; }
-        public int? ElementTypeId { get; set; }
-        public object DefaultValue { get; set; }
-        public Action<INetFieldExportGroup, object> SetMethod { get; set; }
-    }
-
-    // TODO make private
-    public sealed class ClassNetCachePropertyInfo
-    {
-        public PropertyInfo PropertyInfo { get; set; }
-        public string Name { get; set; }
-        public string PathName { get; set; }
-        public bool EnablePropertyChecksum { get; set; }
-        public bool IsFunction { get; set; }
-        public bool IsCustomStruct { get; set; }
-    }
-
-    private sealed class ClassNetCacheInfo
-    {
-        public Dictionary<string, ClassNetCachePropertyInfo> Properties { get; set; } = new();
-    }
-
-    private sealed class SingleInstanceExport
-    {
-        //Single instance
-        internal INetFieldExportGroup Instance { get; set; }
-        internal List<NetFieldInfo> ChangedProperties { get; set; }
+        internal INetFieldExportGroup Instance { get; } = instance;
+        internal List<NetFieldTypeRegistry.NetFieldInfo> ChangedProperties { get; } = [];
     }
 }

@@ -1,6 +1,6 @@
 ﻿namespace OozSharp;
 
-public enum DecoderTypes : uint
+internal enum DecoderTypes : uint
 {
     LZH = 1,
     LZHLW,

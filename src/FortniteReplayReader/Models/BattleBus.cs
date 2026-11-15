@@ -3,15 +3,16 @@ using Unreal.Core.Models;
 
 namespace FortniteReplayReader.Models;
 
-public class BattleBus
+public sealed record BattleBus
 {
     public BattleBus()
     {
-
     }
 
     public BattleBus(Aircraft aircraft)
     {
+        ArgumentNullException.ThrowIfNull(aircraft);
+
         AircraftIndex = aircraft.AircraftIndex;
         FlightStartLocation = aircraft.FlightStartLocation;
         FlightStartRotation = aircraft.FlightStartRotation;
@@ -22,13 +23,13 @@ public class BattleBus
         ReplicatedFlightTimestamp = aircraft.ReplicatedFlightTimestamp;
     }
 
-    public uint AircraftIndex { get; set; }
-    public string Skin { get; set; }
-    public FVector FlightStartLocation { get; set; }
-    public FRotator FlightStartRotation { get; set; }
-    public float FlightSpeed { get; set; }
-    public float TimeTillFlightEnd { get; set; }
-    public float TimeTillDropStart { get; set; }
-    public float TimeTillDropEnd { get; set; }
-    public float ReplicatedFlightTimestamp { get; set; }
+    public uint AircraftIndex { get; init; }
+    public string? Skin { get; init; }
+    public FVector? FlightStartLocation { get; init; }
+    public FRotator? FlightStartRotation { get; init; }
+    public float FlightSpeed { get; init; }
+    public float TimeTillFlightEnd { get; init; }
+    public float TimeTillDropStart { get; init; }
+    public float TimeTillDropEnd { get; init; }
+    public float ReplicatedFlightTimestamp { get; init; }
 }

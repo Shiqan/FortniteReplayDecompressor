@@ -1,3 +1,4 @@
+using Unreal.Core.Models;
 using Xunit;
 
 namespace FortniteReplayReader.Test;
@@ -16,7 +17,7 @@ public class AthenaTeamStatsTest
         using var stream = new MemoryStream(rawData);
         using var archive = new Unreal.Core.BinaryReader(stream);
         var reader = new ReplayReader();
-        var result = reader.ParseTeamStats(archive, null);
+        var result = reader.ParseTeamStats(archive, new EventInfo());
 
         Assert.True(archive.AtEnd());
         Assert.False(archive.IsError);

@@ -39,13 +39,13 @@ public abstract class BaseProjectile : INetFieldExportGroup
 public abstract class BaseRocketLauncherProjectile : BaseProjectile
 {
     [NetFieldExport("StopLocation", RepLayoutCmdType.PropertyVector)]
-    public FVector StopLocation { get; set; }
+    public FVector? StopLocation { get; set; }
 
     [NetFieldExport("DecalLocation", RepLayoutCmdType.PropertyVector)]
-    public FVector DecalLocation { get; set; }
+    public FVector? DecalLocation { get; set; }
 
     [NetFieldExport("PawnHitResult", RepLayoutCmdType.Property)]
-    public FHitResult PawnHitResult { get; set; }
+    public FHitResult? PawnHitResult { get; set; }
 
     [NetFieldExport("bHasExploded", RepLayoutCmdType.PropertyBool)]
     public bool bHasExploded { get; set; }

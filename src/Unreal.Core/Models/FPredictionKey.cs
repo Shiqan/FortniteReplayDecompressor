@@ -6,7 +6,7 @@ namespace Unreal.Core.Models;
 /// FPredictionKey is a generic way of supporting Clientside Prediction in the GameplayAbility system.  
 /// A FPredictionKey is essentially an ID for identifying predictive actions and side effects that are done on a client.
 /// </summary>
-public class FPredictionKey : IProperty
+public sealed class FPredictionKey : IProperty
 {
     /// <summary>
     /// The unique ID of this prediction key

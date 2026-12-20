@@ -165,4 +165,18 @@ public class NetFieldExportTest
         Assert.True(archive.AtEnd());
         Assert.False(archive.IsError);
     }
+
+    [Fact]
+    public async Task ReceiveNetFieldExportsCompat_StopsOnArchiveError()
+    {
+        // numLayoutCmdExports is uint.MaxValue, but there is no data for that many exports
+        var rawData = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0x02, 0x00, 0x00 };
+
+        var archive = new BitReader(rawData);
+        var reader = new MockReplayReader();
+
+        await Task.Run(() => reader.ReceiveNetFieldExportsCompat(archive)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(archive.IsError);
+    }
 }

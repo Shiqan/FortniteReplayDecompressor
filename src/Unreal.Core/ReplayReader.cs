@@ -928,6 +928,12 @@ public abstract class ReplayReader<T> where T : Replay, new()
             }
 
             var netField = ReadNetFieldExport(bitArchive);
+            if (bitArchive.IsError)
+            {
+                _logger?.LogWarning("ReceiveNetFieldExportsCompat: error reading export {} of {}, aborting.", i, numLayoutCmdExports);
+                break;
+            }
+
             if (group != null && netField is not null && group.IsValidIndex(netField.Handle))
             {
                 //netField.Incompatible = group.NetFieldExports[(int)netField.Handle].Incompatible;

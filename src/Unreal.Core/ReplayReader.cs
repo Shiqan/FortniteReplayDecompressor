@@ -98,13 +98,34 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// </summary>
     protected internal class ReplayParseSession
     {
+        private bool _returnsPooledArrays;
+
         public ReplayParseSession(INetGuidCache netGuidCache, INetFieldParser netFieldParser)
+            : this(netGuidCache, netFieldParser, rentPooledArrays: false)
+        {
+        }
+
+        protected internal ReplayParseSession(INetGuidCache netGuidCache, INetFieldParser netFieldParser, bool rentPooledArrays)
         {
             ArgumentNullException.ThrowIfNull(netGuidCache);
             ArgumentNullException.ThrowIfNull(netFieldParser);
 
             NetGuidCache = netGuidCache;
             NetFieldParser = netFieldParser;
+            _returnsPooledArrays = rentPooledArrays;
+
+            if (rentPooledArrays)
+            {
+                Channels = ArrayPool<UChannel?>.Shared.Rent(DefaultMaxChannelSize);
+                Array.Clear(Channels);
+                IgnoringChannels = ArrayPool<uint?>.Shared.Rent(DefaultMaxChannelSize);
+                Array.Clear(IgnoringChannels);
+            }
+            else
+            {
+                Channels = new UChannel[DefaultMaxChannelSize];
+                IgnoringChannels = new uint?[DefaultMaxChannelSize];
+            }
         }
 
         public T Replay { get; set; } = new();
@@ -140,12 +161,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         /// <summary>
         /// Received channels during replay parsing.
         /// </summary>
-        public UChannel?[] Channels { get; internal set; } = new UChannel[DefaultMaxChannelSize];
+        public UChannel?[] Channels { get; internal set; }
 
         /// <summary>
         /// Tracks channels that we should ignore when handling special demo data.
         /// </summary>
-        internal uint?[] IgnoringChannels { get; set; } = new uint?[DefaultMaxChannelSize]; // channel index, actorguid
+        internal uint?[] IgnoringChannels { get; set; } // channel index, actorguid
 
         /// <summary>
         /// Resets all mutable state held by this parsing session.
@@ -153,8 +174,8 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         public virtual void Reset()
         {
             InReliable = 0;
-            Channels = new UChannel[DefaultMaxChannelSize];
-            IgnoringChannels = new uint?[DefaultMaxChannelSize];
+            Array.Clear(Channels);
+            Array.Clear(IgnoringChannels);
 
             ReplayDataIndex = 0;
             CheckpointIndex = 0;
@@ -165,6 +186,27 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             CurrentTimeSeconds = 0;
 
             NetGuidCache.Cleanup();
+        }
+
+        protected internal virtual void Complete()
+        {
+            if (_returnsPooledArrays)
+            {
+                _returnsPooledArrays = false;
+
+                var channels = Channels;
+                Channels = [];
+                ArrayPool<UChannel?>.Shared.Return(channels, clearArray: true);
+
+                var ignoring = IgnoringChannels;
+                IgnoringChannels = [];
+                ArrayPool<uint?>.Shared.Return(ignoring, clearArray: true);
+
+                NetGuidCache.Cleanup();
+                return;
+            }
+
+            Reset();
         }
     }
 
@@ -216,7 +258,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected virtual ReplayParseSession CreateParseSession()
     {
         var (guidCache, fieldParser) = CreateSessionServices();
-        return new ReplayParseSession(guidCache, fieldParser);
+        return new ReplayParseSession(guidCache, fieldParser, rentPooledArrays: true);
     }
 
     /// <summary>
@@ -269,7 +311,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
         finally
         {
-            session.Reset();
+            session.Complete();
         }
     }
 
@@ -306,7 +348,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
         finally
         {
-            session.Reset();
+            session.Complete();
         }
     }
 
@@ -559,6 +601,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         CancellationToken cancellationToken = default)
     {
         var headerBuffer = ArrayPool<byte>.Shared.Rent(8);
+        byte[]? chunkBuffer = null;
         try
         {
             NetworkReplayVersion? networkReplayVersion = null;
@@ -626,17 +669,19 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 }
                 else
                 {
-                    var chunkBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
-                    try
+                    if (chunkBuffer is null || chunkBuffer.Length < chunkSize)
                     {
-                        var chunkMemory = chunkBuffer.AsMemory(0, chunkSize);
-                        await stream.ReadExactlyAsync(chunkMemory, cancellationToken).ConfigureAwait(false);
-                        networkReplayVersion = ProcessReplayChunk(chunkMemory, chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
+                        if (chunkBuffer is not null)
+                        {
+                            ArrayPool<byte>.Shared.Return(chunkBuffer);
+                        }
+
+                        chunkBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
                     }
-                    finally
-                    {
-                        ArrayPool<byte>.Shared.Return(chunkBuffer);
-                    }
+
+                    var chunkMemory = chunkBuffer.AsMemory(0, chunkSize);
+                    await stream.ReadExactlyAsync(chunkMemory, cancellationToken).ConfigureAwait(false);
+                    networkReplayVersion = ProcessReplayChunk(chunkMemory, chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
                 }
 
                 offset += chunkSize;
@@ -644,6 +689,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
         finally
         {
+            if (chunkBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(chunkBuffer);
+            }
+
             ArrayPool<byte>.Shared.Return(headerBuffer);
         }
     }

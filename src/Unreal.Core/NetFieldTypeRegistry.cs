@@ -558,13 +558,20 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         public NetFieldAttribute Attribute { get; } = attribute;
         public Type PropertyType { get; } = propertyType;
         public PropertyInfo PropertyInfo =>
-            LazyInitializer.EnsureInitialized(ref _propertyInfo, () =>
-                _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
-                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found."));
+            Volatile.Read(ref _propertyInfo) ?? InitializePropertyInfo();
+
         public int? ElementTypeId { get; } = elementTypeId;
         public object? DefaultValue { get; } = defaultValue;
         public bool UsesGeneratedSetter { get; } = generatedSetter is not null;
         public Action<INetFieldExportGroup, object?> SetMethod =>
+            Volatile.Read(ref _setter) ?? InitializeSetter();
+
+        private PropertyInfo InitializePropertyInfo() =>
+            LazyInitializer.EnsureInitialized(ref _propertyInfo, () =>
+                _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
+                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found."));
+
+        private Action<INetFieldExportGroup, object?> InitializeSetter() =>
             LazyInitializer.EnsureInitialized(ref _setter, CreateFallbackSetter);
 
         private Action<INetFieldExportGroup, object?> CreateFallbackSetter()
@@ -591,6 +598,9 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
 
         public Type PropertyType { get; } = propertyType;
         public PropertyInfo PropertyInfo =>
+            Volatile.Read(ref _propertyInfo) ?? InitializePropertyInfo();
+
+        private PropertyInfo InitializePropertyInfo() =>
             LazyInitializer.EnsureInitialized(ref _propertyInfo, () =>
                 _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
                 ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found."));

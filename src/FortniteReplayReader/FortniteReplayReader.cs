@@ -36,8 +36,9 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     private sealed class FortniteParseSession(
         INetGuidCache netGuidCache,
         INetFieldParser netFieldParser,
-        IFortniteReplayBuilder builder)
-        : ReplayParseSession(netGuidCache, netFieldParser)
+        IFortniteReplayBuilder builder,
+        bool rentPooledArrays = false)
+        : ReplayParseSession(netGuidCache, netFieldParser, rentPooledArrays)
     {
         private string? _branch;
 
@@ -58,6 +59,13 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         public override void Reset()
         {
             base.Reset();
+            Builder.Reset();
+            Branch = null;
+        }
+
+        protected override void Complete()
+        {
+            base.Complete();
             Builder.Reset();
             Branch = null;
         }
@@ -160,7 +168,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     protected override ReplayParseSession CreateParseSession()
     {
         var (guidCache, fieldParser) = CreateSessionServices();
-        return new FortniteParseSession(guidCache, fieldParser, _builderFactory());
+        return new FortniteParseSession(guidCache, fieldParser, _builderFactory(), rentPooledArrays: true);
     }
 
     protected override ReplayParseSession CreateDefaultSession()
@@ -200,7 +208,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
             FileMode.Open,
             FileAccess.Read,
             FileShare.Read,
-            bufferSize: 4096,
+            bufferSize: 65536,
             useAsync: true);
 
         return await ReadReplayAsync(stream, cancellationToken).ConfigureAwait(false);

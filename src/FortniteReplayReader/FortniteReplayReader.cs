@@ -23,15 +23,74 @@ namespace FortniteReplayReader;
 
 public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteReplay>, IFortniteReplayReader
 {
-    private readonly IFortniteReplayBuilder _builder;
     private readonly IOodleDecompressor _oodleDecompressor;
     private readonly IReplayDecryptor _replayDecryptor;
-    private string? _branch;
+    private readonly Func<IFortniteReplayBuilder> _builderFactory;
+    private readonly IFortniteReplayBuilder? _fallbackBuilder;
 
     [GeneratedRegex(@"\+\+Fortnite\+Release\-(?<major>\d+)\.(?<minor>\d*)")]
     private static partial Regex BranchRegex();
 
+    private FortniteParseSession DefaultFortniteSession => (FortniteParseSession)DefaultSession;
+
+    private sealed class FortniteParseSession(
+        INetGuidCache netGuidCache,
+        INetFieldParser netFieldParser,
+        IFortniteReplayBuilder builder)
+        : ReplayParseSession(netGuidCache, netFieldParser)
+    {
+        private string? _branch;
+
+        public IFortniteReplayBuilder Builder { get; } = builder;
+        public int Major { get; private set; }
+        public int Minor { get; private set; }
+
+        public string? Branch
+        {
+            get => _branch;
+            set
+            {
+                (Major, Minor) = ParseBranch(value);
+                _branch = value;
+            }
+        }
+
+        public override void Reset()
+        {
+            base.Reset();
+            Builder.Reset();
+            Branch = null;
+        }
+    }
+
     [ActivatorUtilitiesConstructor]
+    public ReplayReader(
+        INetFieldTypeRegistry netFieldTypeRegistry,
+        IOodleDecompressor oodleDecompressor,
+        IReplayDecryptor replayDecryptor,
+        IOptions<ReplayReaderOptions> options,
+        ILogger<ReplayReader>? logger = null)
+        : this(netFieldTypeRegistry, oodleDecompressor, replayDecryptor, options, logger, builderFactory: null)
+    {
+    }
+
+    internal ReplayReader(
+        INetFieldTypeRegistry netFieldTypeRegistry,
+        IOodleDecompressor oodleDecompressor,
+        IReplayDecryptor replayDecryptor,
+        IOptions<ReplayReaderOptions> options,
+        ILogger<ReplayReader>? logger,
+        Func<IFortniteReplayBuilder>? builderFactory)
+        : base(logger, netFieldTypeRegistry, options)
+    {
+        ArgumentNullException.ThrowIfNull(oodleDecompressor);
+        ArgumentNullException.ThrowIfNull(replayDecryptor);
+
+        _oodleDecompressor = oodleDecompressor;
+        _replayDecryptor = replayDecryptor;
+        _builderFactory = builderFactory ?? (static () => new FortniteReplayBuilder());
+    }
+
     public ReplayReader(
         INetGuidCache netGuidCache,
         INetFieldParser netFieldParser,
@@ -48,7 +107,8 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
 
         _oodleDecompressor = oodleDecompressor;
         _replayDecryptor = replayDecryptor;
-        _builder = builder;
+        _fallbackBuilder = builder;
+        _builderFactory = static () => new FortniteReplayBuilder();
     }
 
     public ReplayReader()
@@ -67,32 +127,46 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         _oodleDecompressor = new OodleDecompressor();
         _replayDecryptor = new AesReplayDecryptor();
-        _builder = new FortniteReplayBuilder();
+        _builderFactory = static () => new FortniteReplayBuilder();
     }
 
-    public int Major { get; private set; }
-    public int Minor { get; private set; }
+    public int Major => DefaultFortniteSession.Major;
+    public int Minor => DefaultFortniteSession.Minor;
 
     public string? Branch
     {
-        get => _branch;
-        set
+        get => DefaultFortniteSession.Branch;
+        set => DefaultFortniteSession.Branch = value;
+    }
+
+    private static (int Major, int Minor) ParseBranch(string? branch)
+    {
+        if (branch is null)
         {
-            Major = 0;
-            Minor = 0;
-
-            if (value is not null)
-            {
-                var result = BranchRegex().Match(value);
-                if (result.Success)
-                {
-                    Major = int.Parse(result.Groups["major"].Value, CultureInfo.InvariantCulture);
-                    Minor = int.TryParse(result.Groups["minor"].Value, CultureInfo.InvariantCulture, out int minor) ? minor : 0;
-                }
-            }
-
-            _branch = value;
+            return (0, 0);
         }
+
+        var result = BranchRegex().Match(branch);
+        if (!result.Success)
+        {
+            return (0, 0);
+        }
+
+        var major = int.Parse(result.Groups["major"].Value, CultureInfo.InvariantCulture);
+        var minor = int.TryParse(result.Groups["minor"].Value, CultureInfo.InvariantCulture, out int parsedMinor) ? parsedMinor : 0;
+        return (major, minor);
+    }
+
+    protected override ReplayParseSession CreateParseSession()
+    {
+        var (guidCache, fieldParser) = CreateSessionServices();
+        return new FortniteParseSession(guidCache, fieldParser, _builderFactory());
+    }
+
+    protected override ReplayParseSession CreateDefaultSession()
+    {
+        var (guidCache, fieldParser) = CreateDefaultSessionServices();
+        return new FortniteParseSession(guidCache, fieldParser, _fallbackBuilder ?? _builderFactory());
     }
 
     public FortniteReplay ReadReplay(string fileName)
@@ -163,109 +237,127 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        Branch = null;
-        _builder.Reset();
+        var session = (FortniteParseSession)CreateParseSession();
 
         try
         {
-            base.ReadReplay(archive);
-            return _builder.Build(Replay);
+            ReadReplayInfo(archive, session);
+            ReadReplayChunks(archive, session);
+            return session.Builder.Build(session.Replay);
         }
         finally
         {
-            _builder.Reset();
+            session.Reset();
         }
     }
 
     internal void SetReplayForTest(FortniteReplay replay) => Replay = replay;
 
-    internal FArchive DecryptBufferForTest(FArchive archive, int size) => DecryptBuffer(archive, size);
+    internal FArchive DecryptBufferForTest(FArchive archive, int size) => DecryptBuffer(archive, size, DefaultFortniteSession);
 
-    internal void ReadEventForTest(FArchive archive) => ReadEvent(archive);
+    internal void ReadEventForTest(FArchive archive) => ReadEvent(archive, DefaultFortniteSession);
 
     protected override void OnChannelOpened(uint channelIndex, NetworkGUID? actor)
+        => OnChannelOpened(DefaultFortniteSession, channelIndex, actor);
+
+    protected override void OnChannelOpened(ReplayParseSession session, uint channelIndex, NetworkGUID? actor)
     {
         if (actor is { } guid)
         {
-            _builder.AddActorChannel(channelIndex, guid.Value);
+            ((FortniteParseSession)session).Builder.AddActorChannel(channelIndex, guid.Value);
         }
     }
 
     protected override void OnChannelClosed(uint channelIndex, NetworkGUID? actor)
+        => OnChannelClosed(DefaultFortniteSession, channelIndex, actor);
+
+    protected override void OnChannelClosed(ReplayParseSession session, uint channelIndex, NetworkGUID? actor)
     {
         if (actor != null)
         {
-            _builder.RemoveChannel(channelIndex);
+            ((FortniteParseSession)session).Builder.RemoveChannel(channelIndex);
         }
     }
 
     protected override void OnNetDeltaRead(uint channelIndex, NetDeltaUpdate update)
+        => OnNetDeltaRead(DefaultFortniteSession, channelIndex, update);
+
+    protected override void OnNetDeltaRead(ReplayParseSession session, uint channelIndex, NetDeltaUpdate update)
     {
+        var builder = ((FortniteParseSession)session).Builder;
         switch (update.Export)
         {
             case ActiveGameplayModifier modifier:
-                _builder.UpdateGameplayModifiers(modifier);
+                builder.UpdateGameplayModifiers(modifier);
                 break;
             case SpawnMachineRepData spawnMachine:
-                _builder.UpdateRebootVan(channelIndex, spawnMachine);
+                builder.UpdateRebootVan(channelIndex, spawnMachine);
                 break;
         }
     }
 
     protected override void OnExportRead(uint channelIndex, INetFieldExportGroup? exportGroup)
+        => OnExportRead(DefaultFortniteSession, channelIndex, exportGroup);
+
+    protected override void OnExportRead(ReplayParseSession session, uint channelIndex, INetFieldExportGroup? exportGroup)
     {
+        var builder = ((FortniteParseSession)session).Builder;
         switch (exportGroup)
         {
             case GameState state:
-                _builder.UpdateGameState(state);
+                builder.UpdateGameState(state);
                 break;
             case PlaylistInfo playlist:
-                _builder.UpdatePlaylistInfo(playlist);
+                builder.UpdatePlaylistInfo(playlist);
                 break;
             case FortPlayerState state:
-                _builder.UpdatePlayerState(channelIndex, state);
+                builder.UpdatePlayerState(channelIndex, state);
                 break;
             case PlayerPawn pawn:
-                _builder.UpdatePlayerPawn(channelIndex, pawn);
+                builder.UpdatePlayerPawn(channelIndex, pawn);
                 break;
             case SafeZoneIndicator safeZone:
-                _builder.UpdateSafeZones(safeZone);
+                builder.UpdateSafeZones(safeZone);
                 break;
             case SupplyDropLlama llama:
-                _builder.UpdateLlama(channelIndex, llama);
+                builder.UpdateLlama(channelIndex, llama);
                 break;
             case Models.NetFieldExports.SupplyDrop drop:
-                _builder.UpdateSupplyDrop(channelIndex, drop);
+                builder.UpdateSupplyDrop(channelIndex, drop);
                 break;
             case FortPoiManager poiManager:
-                _builder.UpdatePoiManager(poiManager);
+                builder.UpdatePoiManager(poiManager);
                 break;
             case BaseWeapon weapon:
-                _builder.UpdateWeapon(channelIndex, weapon);
+                builder.UpdateWeapon(channelIndex, weapon);
                 break;
         }
     }
 
     protected override void OnExternalDataRead(uint channelIndex, IExternalData? externalData)
+        => OnExternalDataRead(DefaultFortniteSession, channelIndex, externalData);
+
+    protected override void OnExternalDataRead(ReplayParseSession session, uint channelIndex, IExternalData? externalData)
     {
         // TODO: at the very least, only use PlayerNameData when handle and netfieldgroup match...
         if (externalData != null)
         {
-            _builder.UpdatePrivateName(channelIndex, new PlayerNameData(externalData.Archive));
+            ((FortniteParseSession)session).Builder.UpdatePrivateName(channelIndex, new PlayerNameData(externalData.Archive));
         }
     }
 
-    protected override void ReadReplayHeader(FArchive archive)
+    protected override void ReadReplayHeader(FArchive archive, ReplayParseSession session)
     {
-        base.ReadReplayHeader(archive);
-        Branch = Replay.Header.Branch;
+        base.ReadReplayHeader(archive, session);
+        ((FortniteParseSession)session).Branch = session.Replay.Header.Branch;
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L363
     /// </summary>
-    protected override void ReadEvent(FArchive archive)
+    protected override void ReadEvent(FArchive archive, ReplayParseSession session)
     {
+        var fortniteSession = (FortniteParseSession)session;
         var info = new EventInfo
         {
             Id = archive.ReadFString(),
@@ -278,24 +370,24 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
 
         _logger?.LogDebug("Encountered event {Group} ({Metadata}) at {StartTime} of size {SizeInBytes}", info.Group, info.Metadata, info.StartTime, info.SizeInBytes);
 
-        using var decryptedArchive = DecryptBuffer(archive, info.SizeInBytes);
+        using var decryptedArchive = DecryptBuffer(archive, info.SizeInBytes, session);
 
         if (info.Group == ReplayEventTypes.PLAYER_ELIMINATION)
         {
-            var elimination = ParseElimination(decryptedArchive, info);
-            Replay.AddElimination(elimination);
+            var elimination = ParseElimination(decryptedArchive, info, fortniteSession.Major, fortniteSession.Minor);
+            session.Replay.AddElimination(elimination);
             return;
         }
 
         if (info.Metadata == ReplayEventTypes.MATCH_STATS)
         {
-            Replay.Stats = ParseMatchStats(decryptedArchive, info);
+            session.Replay.Stats = ParseMatchStats(decryptedArchive, info);
             return;
         }
 
         if (info.Metadata == ReplayEventTypes.TEAM_STATS)
         {
-            Replay.TeamStats = ParseTeamStats(decryptedArchive, info);
+            session.Replay.TeamStats = ParseTeamStats(decryptedArchive, info);
             return;
         }
 
@@ -344,6 +436,9 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     };
 
     internal PlayerElimination ParseElimination(FArchive archive, EventInfo info)
+        => ParseElimination(archive, info, Major, Minor);
+
+    internal PlayerElimination ParseElimination(FArchive archive, EventInfo info, int major, int minor)
     {
         ArgumentNullException.ThrowIfNull(archive);
         ArgumentNullException.ThrowIfNull(info);
@@ -375,12 +470,12 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
             }
             else
             {
-                if (Major <= 4 && Minor < 2)
+                if (major <= 4 && minor < 2)
                 {
                     //12 bytes including version int. Always all 0s
                     archive.SkipBytes(8);
                 }
-                else if (Major == 4 && Minor <= 2)
+                else if (major == 4 && minor <= 2)
                 {
                     //Likely transform data with version being part of it, but don't have a replay to verify
                     archive.SkipBytes(36);
@@ -425,21 +520,21 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         };
     }
 
-    protected override FArchive DecryptBuffer(FArchive archive, int size)
+    protected override FArchive DecryptBuffer(FArchive archive, int size, ReplayParseSession session)
     {
-        if (!Replay.Info.IsEncrypted)
+        if (!session.Replay.Info.IsEncrypted)
         {
             return new Unreal.Core.BinaryReader(archive.ReadMemory(size))
             {
-                EngineNetworkVersion = Replay.Header.EngineNetworkVersion,
-                NetworkVersion = Replay.Header.NetworkVersion,
-                ReplayHeaderFlags = Replay.Header.Flags,
-                ReplayVersion = Replay.Info.FileVersion
+                EngineNetworkVersion = session.Replay.Header.EngineNetworkVersion,
+                NetworkVersion = session.Replay.Header.NetworkVersion,
+                ReplayHeaderFlags = session.Replay.Header.Flags,
+                ReplayVersion = session.Replay.Info.FileVersion
             };
         }
 
         var encryptedBytes = archive.ReadMemory(size);
-        var decrypted = _replayDecryptor.Decrypt(encryptedBytes.Span, Replay.Info.EncryptionKey.Span);
+        var decrypted = _replayDecryptor.Decrypt(encryptedBytes.Span, session.Replay.Info.EncryptionKey.Span);
 
         return new Unreal.Core.BinaryReader(decrypted)
         {
@@ -450,9 +545,9 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         };
     }
 
-    protected override FArchive Decompress(FArchive archive)
+    protected override FArchive Decompress(FArchive archive, ReplayParseSession session)
     {
-        if (!Replay.Info.IsCompressed)
+        if (!session.Replay.Info.IsCompressed)
         {
             return archive;
         }

@@ -38,10 +38,15 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
             .AddFortniteReplayReader(options => options.ParseMode = ParseMode.Normal)
             .IgnoreExportGroup<HealthSet>();
 
-        using var provider = services.BuildServiceProvider();
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
 
         var reader1 = provider.GetRequiredService<IFortniteReplayReader>();
         var reader2 = provider.GetRequiredService<IReplayReader<FortniteReplay>>();
+        var concreteReader = provider.GetRequiredService<ReplayReader>();
         var builder = provider.GetRequiredService<IFortniteReplayBuilder>();
         var oodle = provider.GetRequiredService<IOodleDecompressor>();
         var decryptor = provider.GetRequiredService<IReplayDecryptor>();
@@ -50,7 +55,8 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
 
         Assert.NotNull(reader1);
         Assert.NotNull(reader2);
-        Assert.NotSame(reader1, reader2);
+        Assert.Same(reader1, reader2);
+        Assert.Same(reader1, concreteReader);
         Assert.NotNull(builder);
         Assert.NotNull(oodle);
         Assert.NotNull(decryptor);
@@ -58,6 +64,99 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
         Assert.Contains(typeof(HealthSet), registry.IgnoredTypes);
         Assert.False(registry.WillReadType("/Script/FortniteGame.FortRegenHealthSet"));
         Assert.True(registry.WillReadType("/Game/Athena/Athena_GameState.Athena_GameState_C"));
+    }
+
+    [Fact]
+    public async Task ReadReplayAsync_ConcurrentCallsOnSingleSharedSingleton_MatchSequentialBaselines()
+    {
+        string[] replayFiles = ["season11.replay", "season11.31.replay", "season12.replay"];
+        var replayPaths = replayFiles.Select(FindSampleReplayPath).ToArray();
+        Assert.All(replayPaths, Assert.NotNull);
+
+        var services = new ServiceCollection();
+        services.AddFortniteReplayReader(options => options.ParseMode = ParseMode.Minimal);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+
+        var sharedReader = provider.GetRequiredService<IFortniteReplayReader>();
+        var concreteReader = provider.GetRequiredService<ReplayReader>();
+
+        // Capture isolated sequential baselines first.
+        var baselines = new FortniteReplay[replayPaths.Length];
+        for (var i = 0; i < replayPaths.Length; i++)
+        {
+            var isolatedReader = new ReplayReader(logger: null, parseMode: ParseMode.Minimal);
+            baselines[i] = isolatedReader.ReadReplay(replayPaths[i]!);
+            Assert.NotNull(baselines[i].GameData.GameSessionId);
+            Assert.NotEmpty(baselines[i].PlayerData);
+            Assert.NotEmpty(baselines[i].Eliminations);
+        }
+
+        // Launch multiple concurrent parses of distinct replays against the single shared singleton instance.
+        const int copiesPerReplay = 2;
+        var tasks = new List<(int ReplayIndex, Task<FortniteReplay> Task)>(replayPaths.Length * copiesPerReplay);
+        for (var copy = 0; copy < copiesPerReplay; copy++)
+        {
+            for (var i = 0; i < replayPaths.Length; i++)
+            {
+                var path = replayPaths[i]!;
+                tasks.Add((i, Task.Run(() => sharedReader.ReadReplayAsync(path))));
+            }
+        }
+
+        await Task.WhenAll(tasks.Select(t => t.Task));
+
+        // Shared reader's default/test properties must remain untouched after concurrent parses.
+        Assert.Null(concreteReader.Branch);
+        Assert.Equal(0, concreteReader.Major);
+        Assert.Equal(0, concreteReader.Minor);
+
+        foreach (var (replayIndex, task) in tasks)
+        {
+            var expected = baselines[replayIndex];
+            var actual = await task;
+
+            Assert.Equal(expected.GameData.GameSessionId, actual.GameData.GameSessionId);
+            Assert.Equal(expected.Header.Major, actual.Header.Major);
+            Assert.Equal(expected.Header.Minor, actual.Header.Minor);
+            Assert.Equal(expected.Header.Branch, actual.Header.Branch);
+
+            var expectedPlayers = expected.PlayerData
+                .OrderBy(p => p.Id)
+                .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+                .Select(p => (p.Id, p.PlayerId, p.PlayerName, p.TeamIndex, p.Placement, p.Kills, p.TeamKills, p.IsBot, p.IsReplayOwner))
+                .ToArray();
+            var actualPlayers = actual.PlayerData
+                .OrderBy(p => p.Id)
+                .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+                .Select(p => (p.Id, p.PlayerId, p.PlayerName, p.TeamIndex, p.Placement, p.Kills, p.TeamKills, p.IsBot, p.IsReplayOwner))
+                .ToArray();
+            Assert.Equal(expectedPlayers, actualPlayers);
+
+            var expectedTeams = expected.TeamData
+                .OrderBy(t => t.TeamIndex)
+                .Select(t => (t.TeamIndex, t.Placement, t.TeamKills, t.PartyOwnerId, PlayerIds: string.Join(",", t.PlayerIds)))
+                .ToArray();
+            var actualTeams = actual.TeamData
+                .OrderBy(t => t.TeamIndex)
+                .Select(t => (t.TeamIndex, t.Placement, t.TeamKills, t.PartyOwnerId, PlayerIds: string.Join(",", t.PlayerIds)))
+                .ToArray();
+            Assert.Equal(expectedTeams, actualTeams);
+
+            Assert.Equal(expected.Eliminations, actual.Eliminations);
+
+            var expectedKillFeed = expected.KillFeed
+                .Select(k => (k.PlayerId, k.PlayerName, k.FinisherOrDowner, k.DeathCause, k.IsDowned, k.IsRevived, k.Distance))
+                .ToArray();
+            var actualKillFeed = actual.KillFeed
+                .Select(k => (k.PlayerId, k.PlayerName, k.FinisherOrDowner, k.DeathCause, k.IsDowned, k.IsRevived, k.Distance))
+                .ToArray();
+            Assert.Equal(expectedKillFeed, actualKillFeed);
+        }
     }
 
     [Fact]

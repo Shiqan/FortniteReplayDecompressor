@@ -557,13 +557,14 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         public NetFieldAttribute Attribute { get; } = attribute;
         public Type PropertyType { get; } = propertyType;
         public PropertyInfo PropertyInfo =>
-            _propertyInfo ??= _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
-                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found.");
+            LazyInitializer.EnsureInitialized(ref _propertyInfo, () =>
+                _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
+                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found."));
         public int? ElementTypeId { get; } = elementTypeId;
         public object? DefaultValue { get; } = defaultValue;
         public bool UsesGeneratedSetter { get; } = generatedSetter is not null;
         public Action<INetFieldExportGroup, object?> SetMethod =>
-            _setter ??= CreateFallbackSetter();
+            LazyInitializer.EnsureInitialized(ref _setter, CreateFallbackSetter);
 
         private Action<INetFieldExportGroup, object?> CreateFallbackSetter()
         {
@@ -589,8 +590,9 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
 
         public Type PropertyType { get; } = propertyType;
         public PropertyInfo PropertyInfo =>
-            _propertyInfo ??= _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
-                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found.");
+            LazyInitializer.EnsureInitialized(ref _propertyInfo, () =>
+                _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
+                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found."));
         public string Name { get; } = name;
         public string PathName { get; } = pathName;
         public bool EnablePropertyChecksum { get; } = enablePropertyChecksum;

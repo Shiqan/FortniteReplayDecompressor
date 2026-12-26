@@ -1,8 +1,11 @@
 using FortniteReplayReader;
 using FortniteReplayReader.Contracts;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Unreal.Core;
 using Unreal.Core.Contracts;
+using Unreal.Encryption.Contracts;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -12,8 +15,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class FortniteReplayReaderServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="IFortniteReplayReader"/>, <see cref="ReplayReader"/>, and all required Unreal Engine core,
-    /// encryption, decompression, and Fortnite NetField export types.
+    /// Registers thread-safe singleton <see cref="IFortniteReplayReader"/> and <see cref="ReplayReader"/> services along with
+    /// all required Unreal Engine core, encryption, decompression, and Fortnite NetField export types.
     /// </summary>
     /// <param name="services">The dependency injection service collection.</param>
     /// <param name="configureOptions">Optional delegate to configure <see cref="ReplayReaderOptions"/>.</param>
@@ -29,9 +32,15 @@ public static class FortniteReplayReaderServiceCollectionExtensions
         services.AddTypesFromAssembly(typeof(ReplayReader).Assembly);
 
         services.TryAddTransient<IFortniteReplayBuilder, FortniteReplayBuilder>();
-        services.TryAddTransient<ReplayReader>();
-        services.TryAddTransient<IFortniteReplayReader>(sp => sp.GetRequiredService<ReplayReader>());
-        services.TryAddTransient<IReplayReader<FortniteReplayReader.Models.FortniteReplay>>(
+        services.TryAddSingleton(sp => new ReplayReader(
+            sp.GetRequiredService<INetFieldTypeRegistry>(),
+            sp.GetRequiredService<IOodleDecompressor>(),
+            sp.GetRequiredService<IReplayDecryptor>(),
+            sp.GetRequiredService<IOptions<ReplayReaderOptions>>(),
+            sp.GetService<ILogger<ReplayReader>>(),
+            () => sp.GetRequiredService<IFortniteReplayBuilder>()));
+        services.TryAddSingleton<IFortniteReplayReader>(sp => sp.GetRequiredService<ReplayReader>());
+        services.TryAddSingleton<IReplayReader<FortniteReplayReader.Models.FortniteReplay>>(
             sp => sp.GetRequiredService<ReplayReader>());
 
         return services;

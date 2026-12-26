@@ -52,47 +52,118 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected const int MAX_GUID_COUNT = 2048;
 
     protected readonly ILogger? _logger;
-    protected T Replay { get; set; } = new();
-
-    /// <summary>
-    /// Replay time (in seconds) of the demo frame that is currently being read.
-    /// </summary>
-    protected float CurrentTimeSeconds { get; private set; }
     protected readonly ParseMode _parseMode;
     protected bool IsDebugMode => _parseMode == ParseMode.Debug;
 
-    protected readonly INetGuidCache _netGuidCache;
-    protected readonly INetFieldParser _netFieldParser;
-
-    private int replayDataIndex = 0;
-    private int checkpointIndex = 0;
-    private int packetIndex = 0;
-    private int bunchIndex = 0;
-
-    private int InPacketId;
-    private DataBunch? PartialBunch;
-
-    // Allocate these once
-    private readonly DataBunch _currentBunch = new();
-    private readonly NetBitReader _packetReader = new();
-    private readonly NetBitReader _exportReader = new();
-    private readonly NetBitReader _cmdReader = new();
-    private readonly NetDeltaUpdate _deltaUpdate = new();
+    protected readonly INetFieldTypeRegistry? _netFieldTypeRegistry;
+    private readonly INetGuidCache? _fallbackGuidCache;
+    private readonly INetFieldParser? _fallbackFieldParser;
+    private ReplayParseSession? _defaultSession;
 
     /// <summary>
-    /// Index of latest received bunch sequence.
+    /// Gets the fallback parsing session used when individual parsing methods are invoked directly (for example in unit tests).
+    /// Concurrent <see cref="ReadReplay(FArchive)"/> calls do not access this session.
     /// </summary>
-    private int InReliable = 0;
+    protected ReplayParseSession DefaultSession =>
+        LazyInitializer.EnsureInitialized(ref _defaultSession, CreateDefaultSession);
+
+    protected T Replay
+    {
+        get => DefaultSession.Replay;
+        set => DefaultSession.Replay = value;
+    }
 
     /// <summary>
-    /// Received channels during replay parsing.
+    /// Replay time (in seconds) of the demo frame that is currently being read on the default session.
     /// </summary>
-    protected UChannel?[] Channels = new UChannel[DefaultMaxChannelSize];
+    protected float CurrentTimeSeconds => DefaultSession.CurrentTimeSeconds;
+
+    protected INetGuidCache _netGuidCache => DefaultSession.NetGuidCache;
+    protected INetFieldParser _netFieldParser => DefaultSession.NetFieldParser;
 
     /// <summary>
-    /// Tracks channels that we should ignore when handling special demo data.
+    /// Received channels during replay parsing on the default session.
     /// </summary>
-    private uint?[] IgnoringChannels = new uint?[DefaultMaxChannelSize]; // channel index, actorguid
+    protected UChannel?[] Channels
+    {
+        get => DefaultSession.Channels;
+        set => DefaultSession.Channels = value;
+    }
+
+    /// <summary>
+    /// Holds isolated per-replay mutable parsing state so a single <see cref="ReplayReader{T}"/> instance can safely parse replays concurrently.
+    /// </summary>
+    protected internal class ReplayParseSession
+    {
+        public ReplayParseSession(INetGuidCache netGuidCache, INetFieldParser netFieldParser)
+        {
+            ArgumentNullException.ThrowIfNull(netGuidCache);
+            ArgumentNullException.ThrowIfNull(netFieldParser);
+
+            NetGuidCache = netGuidCache;
+            NetFieldParser = netFieldParser;
+        }
+
+        public T Replay { get; set; } = new();
+
+        /// <summary>
+        /// Replay time (in seconds) of the demo frame that is currently being read.
+        /// </summary>
+        public float CurrentTimeSeconds { get; internal set; }
+
+        public INetGuidCache NetGuidCache { get; }
+        public INetFieldParser NetFieldParser { get; }
+
+        internal int ReplayDataIndex { get; set; }
+        internal int CheckpointIndex { get; set; }
+        internal int PacketIndex { get; set; }
+        internal int BunchIndex { get; set; }
+
+        internal int InPacketId { get; set; }
+        internal DataBunch? PartialBunch { get; set; }
+
+        // Allocated once per replay session
+        internal DataBunch CurrentBunch { get; } = new();
+        internal NetBitReader PacketReader { get; } = new();
+        internal NetBitReader ExportReader { get; } = new();
+        internal NetBitReader CmdReader { get; } = new();
+        internal NetDeltaUpdate DeltaUpdate { get; } = new();
+
+        /// <summary>
+        /// Index of latest received bunch sequence.
+        /// </summary>
+        internal int InReliable { get; set; }
+
+        /// <summary>
+        /// Received channels during replay parsing.
+        /// </summary>
+        public UChannel?[] Channels { get; internal set; } = new UChannel[DefaultMaxChannelSize];
+
+        /// <summary>
+        /// Tracks channels that we should ignore when handling special demo data.
+        /// </summary>
+        internal uint?[] IgnoringChannels { get; set; } = new uint?[DefaultMaxChannelSize]; // channel index, actorguid
+
+        /// <summary>
+        /// Resets all mutable state held by this parsing session.
+        /// </summary>
+        public virtual void Reset()
+        {
+            InReliable = 0;
+            Channels = new UChannel[DefaultMaxChannelSize];
+            IgnoringChannels = new uint?[DefaultMaxChannelSize];
+
+            ReplayDataIndex = 0;
+            CheckpointIndex = 0;
+            PacketIndex = 0;
+            BunchIndex = 0;
+            InPacketId = 0;
+            PartialBunch = null;
+            CurrentTimeSeconds = 0;
+
+            NetGuidCache.Cleanup();
+        }
+    }
 
     protected ReplayReader(ILogger? logger, ParseMode mode)
         : this(logger, mode, ignoredExportGroups: null)
@@ -104,11 +175,20 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         _logger = logger;
         _parseMode = mode;
+        _netFieldTypeRegistry = NetFieldTypeRegistry.FromAssemblies([typeof(ReplayReader<>).Assembly, GetType().Assembly], mode, ignoredExportGroups);
+    }
 
-        _netGuidCache = new NetGuidCache();
-        _netFieldParser = new NetFieldParser(
-            _netGuidCache,
-            NetFieldTypeRegistry.FromAssemblies([typeof(ReplayReader<>).Assembly, GetType().Assembly], mode, ignoredExportGroups));
+    protected ReplayReader(
+        ILogger? logger,
+        INetFieldTypeRegistry netFieldTypeRegistry,
+        IOptions<ReplayReaderOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(netFieldTypeRegistry);
+        ArgumentNullException.ThrowIfNull(options);
+
+        _logger = logger;
+        _parseMode = options.Value.ParseMode;
+        _netFieldTypeRegistry = netFieldTypeRegistry;
     }
 
     protected ReplayReader(
@@ -123,8 +203,48 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         _logger = logger;
         _parseMode = options.Value.ParseMode;
-        _netGuidCache = netGuidCache;
-        _netFieldParser = netFieldParser;
+        _fallbackGuidCache = netGuidCache;
+        _fallbackFieldParser = netFieldParser;
+    }
+
+    /// <summary>
+    /// Creates an isolated <see cref="ReplayParseSession"/> for a single <see cref="ReadReplay(FArchive)"/> invocation.
+    /// </summary>
+    protected virtual ReplayParseSession CreateParseSession()
+    {
+        var (guidCache, fieldParser) = CreateSessionServices();
+        return new ReplayParseSession(guidCache, fieldParser);
+    }
+
+    /// <summary>
+    /// Creates the default fallback <see cref="ReplayParseSession"/> used by direct test and subclass calls.
+    /// </summary>
+    protected virtual ReplayParseSession CreateDefaultSession()
+    {
+        var (guidCache, fieldParser) = CreateDefaultSessionServices();
+        return new ReplayParseSession(guidCache, fieldParser);
+    }
+
+    protected (INetGuidCache NetGuidCache, INetFieldParser NetFieldParser) CreateSessionServices()
+    {
+        if (_netFieldTypeRegistry is not null)
+        {
+            var guidCache = new NetGuidCache();
+            var fieldParser = new NetFieldParser(guidCache, _netFieldTypeRegistry);
+            return (guidCache, fieldParser);
+        }
+
+        return (_fallbackGuidCache!, _fallbackFieldParser!);
+    }
+
+    protected (INetGuidCache NetGuidCache, INetFieldParser NetFieldParser) CreateDefaultSessionServices()
+    {
+        if (_fallbackGuidCache is not null && _fallbackFieldParser is not null)
+        {
+            return (_fallbackGuidCache, _fallbackFieldParser);
+        }
+
+        return CreateSessionServices();
     }
 
     /// <summary>
@@ -135,41 +255,25 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        Replay = new T();
+        var session = CreateParseSession();
 
         try
         {
-            ReadReplayInfo(archive);
-            ReadReplayChunks(archive);
+            ReadReplayInfo(archive, session);
+            ReadReplayChunks(archive, session);
 
-            return Replay;
+            return session.Replay;
         }
         finally
         {
-            Cleanup();
+            session.Reset();
         }
     }
 
     /// <summary>
-    /// Reset everything back to initial values.
-    /// Required to call after parsing a replay.
+    /// Reset the default session back to initial values.
     /// </summary>
-    protected virtual void Cleanup()
-    {
-        InReliable = 0;
-        Channels = new UChannel[DefaultMaxChannelSize];
-        IgnoringChannels = new uint?[DefaultMaxChannelSize];
-
-        replayDataIndex = 0;
-        checkpointIndex = 0;
-        packetIndex = 0;
-        bunchIndex = 0;
-        InPacketId = 0;
-        PartialBunch = null;
-        CurrentTimeSeconds = 0;
-
-        _netGuidCache.Cleanup();
-    }
+    protected virtual void Cleanup() => DefaultSession.Reset();
 
 #if DEBUG
     public virtual void Debug(string filename, string directory, ReadOnlySpan<byte> data)
@@ -195,7 +299,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L4892
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L282
     /// </summary>
-    protected internal virtual void ReadCheckpoint(FArchive archive)
+    protected internal virtual void ReadCheckpoint(FArchive archive) => ReadCheckpoint(archive, DefaultSession);
+
+    protected internal virtual void ReadCheckpoint(FArchive archive, ReplayParseSession session)
     {
         // TODO add support for bDeltaCheckpoint ??
 
@@ -209,8 +315,8 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             SizeInBytes = archive.ReadInt32()
         };
 
-        using var decrypted = DecryptBuffer(archive, info.SizeInBytes);
-        using var binaryArchive = Decompress(decrypted);
+        using var decrypted = DecryptBuffer(archive, info.SizeInBytes, session);
+        using var binaryArchive = Decompress(decrypted, session);
 
         // SerializeDeletedStartupActors
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L1916
@@ -297,7 +403,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         else
         {
             // Clear all of our mappings, since we're starting over
-            _netGuidCache.ClearExportGroups();
+            session.NetGuidCache.ClearExportGroups();
 
             // SerializeNetFieldExportGroupMap
             // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1289
@@ -307,12 +413,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 var group = ReadNetFieldExportGroupMap(binaryArchive);
 
                 // Add the export group to the map
-                _netGuidCache.AddToExportGroupMap(group.PathName, group);
+                session.NetGuidCache.AddToExportGroupMap(group.PathName, group);
             }
         }
 
         //Remove all actors
-        foreach (var channel in Channels)
+        foreach (var channel in session.Channels)
         {
             if (channel == null)
             {
@@ -324,14 +430,16 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         // SerializeDemoFrameFromQueuedDemoPackets
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L1978
-        ReadDemoFrameIntoPlaybackPackets(binaryArchive);
-        checkpointIndex++;
+        ReadDemoFrameIntoPlaybackPackets(binaryArchive, session);
+        session.CheckpointIndex++;
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L363
     /// </summary>
-    protected internal virtual void ReadEvent(FArchive archive)
+    protected internal virtual void ReadEvent(FArchive archive) => ReadEvent(archive, DefaultSession);
+
+    protected internal virtual void ReadEvent(FArchive archive, ReplayParseSession session)
     {
         var info = new EventInfo
         {
@@ -349,7 +457,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L243
     /// </summary>
-    protected internal virtual void ReadReplayChunks(FArchive archive)
+    protected internal virtual void ReadReplayChunks(FArchive archive) => ReadReplayChunks(archive, DefaultSession);
+
+    protected internal virtual void ReadReplayChunks(FArchive archive, ReplayParseSession session)
     {
         while (!archive.AtEnd())
         {
@@ -366,24 +476,24 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             if (chunkType == ReplayChunkType.ReplayData && _parseMode > ParseMode.EventsOnly)
             {
-                ReadReplayData(archive, chunkSize);
+                ReadReplayData(archive, chunkSize, session);
             }
 
             else if (chunkType == ReplayChunkType.Checkpoint)
             {
                 // Checkpoints are used for fast forwarding,
                 // we dont need it unless we want to process small parts of replay files.
-                //ReadCheckpoint(archive);
+                //ReadCheckpoint(archive, session);
             }
 
             else if (chunkType == ReplayChunkType.Event)
             {
-                ReadEvent(archive);
+                ReadEvent(archive, session);
             }
 
             else if (chunkType == ReplayChunkType.Header)
             {
-                ReadReplayHeader(archive);
+                ReadReplayHeader(archive, session);
             }
 
             if (archive.Position != offset + chunkSize)
@@ -398,7 +508,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L318
     /// </summary>
-    protected internal virtual void ReadReplayData(FArchive archive, int fallbackChunkSize)
+    protected internal virtual void ReadReplayData(FArchive archive, int fallbackChunkSize) => ReadReplayData(archive, fallbackChunkSize, DefaultSession);
+
+    protected internal virtual void ReadReplayData(FArchive archive, int fallbackChunkSize, ReplayParseSession session)
     {
         ReplayDataInfo info;
         if (archive.ReplayVersion.HasFlag(ReplayVersionHistory.HISTORY_STREAM_CHUNK_TIMES))
@@ -419,20 +531,22 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             archive.ReadInt32();
         }
 
-        using var decrypted = DecryptBuffer(archive, info.Length);
-        using var binaryArchive = Decompress(decrypted);
+        using var decrypted = DecryptBuffer(archive, info.Length, session);
+        using var binaryArchive = Decompress(decrypted, session);
         while (!binaryArchive.AtEnd())
         {
-            ReadDemoFrameIntoPlaybackPackets(binaryArchive);
+            ReadDemoFrameIntoPlaybackPackets(binaryArchive, session);
         }
-        replayDataIndex++;
+        session.ReplayDataIndex++;
     }
 
     /// <summary>
     /// Parse the replay header and set it to the <see cref="Replay"/>.
     /// see https://github.com/EpicGames/UnrealEngine/blob/811c1ce579564fa92ecc22d9b70cbe9c8a8e4b9a/Engine/Source/Runtime/Engine/Classes/Engine/DemoNetDriver.h#L191
     /// </summary>
-    protected internal virtual void ReadReplayHeader(FArchive archive)
+    protected internal virtual void ReadReplayHeader(FArchive archive) => ReadReplayHeader(archive, DefaultSession);
+
+    protected internal virtual void ReadReplayHeader(FArchive archive, ReplayParseSession session)
     {
         var magic = archive.ReadUInt32();
 
@@ -573,20 +687,20 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         archive.EngineNetworkVersion = header.EngineNetworkVersion;
         archive.NetworkVersion = header.NetworkVersion;
 
-        Replay.Header = header;
+        session.Replay.Header = header;
 
-        _packetReader.EngineNetworkVersion = header.EngineNetworkVersion;
-        _packetReader.NetworkVersion = header.NetworkVersion;
-        _packetReader.ReplayHeaderFlags = header.Flags;
+        session.PacketReader.EngineNetworkVersion = header.EngineNetworkVersion;
+        session.PacketReader.NetworkVersion = header.NetworkVersion;
+        session.PacketReader.ReplayHeaderFlags = header.Flags;
 
-        _exportReader.EngineNetworkVersion = header.EngineNetworkVersion;
-        _exportReader.NetworkVersion = header.NetworkVersion;
-        _exportReader.ReplayHeaderFlags = header.Flags;
+        session.ExportReader.EngineNetworkVersion = header.EngineNetworkVersion;
+        session.ExportReader.NetworkVersion = header.NetworkVersion;
+        session.ExportReader.ReplayHeaderFlags = header.Flags;
 
-        _cmdReader.EngineNetworkVersion = header.EngineNetworkVersion;
-        _cmdReader.NetworkVersion = header.NetworkVersion;
-        _cmdReader.ReplayHeaderFlags = header.Flags;
-        _cmdReader.NetworkReplayVersion = archive.NetworkReplayVersion;
+        session.CmdReader.EngineNetworkVersion = header.EngineNetworkVersion;
+        session.CmdReader.NetworkVersion = header.NetworkVersion;
+        session.CmdReader.ReplayHeaderFlags = header.Flags;
+        session.CmdReader.NetworkReplayVersion = archive.NetworkReplayVersion;
     }
 
 
@@ -594,7 +708,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// Parse the replay info and set it on the <see cref="Replay"/>.
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Private/LocalFileNetworkReplayStreaming.cpp#L183
     /// </summary>
-    protected internal virtual void ReadReplayInfo(FArchive archive)
+    protected internal virtual void ReadReplayInfo(FArchive archive) => ReadReplayInfo(archive, DefaultSession);
+
+    protected internal virtual void ReadReplayInfo(FArchive archive, ReplayParseSession session)
     {
         var magicNumber = archive.ReadUInt32();
 
@@ -672,13 +788,15 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             throw new InvalidReplayException("Replay is marked encrypted but not yet marked as completed!");
         }
 
-        Replay.Info = info;
+        session.Replay.Info = info;
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L3220
     /// </summary>
-    protected internal virtual PacketState ReadPacket(FArchive archive)
+    protected internal virtual PacketState ReadPacket(FArchive archive) => ReadPacket(archive, DefaultSession);
+
+    protected internal virtual PacketState ReadPacket(FArchive archive, ReplayParseSession session)
     {
         var bufferSize = archive.ReadInt32();
         if (bufferSize == 0)
@@ -697,14 +815,16 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L3338
-        ReceivedRawPacket(archive.ReadMemory(bufferSize));
+        ReceivedRawPacket(archive.ReadMemory(bufferSize), session);
         return PacketState.Success;
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L2106
     /// </summary>
-    protected internal virtual void ReadExternalData(FArchive archive)
+    protected internal virtual void ReadExternalData(FArchive archive) => ReadExternalData(archive, DefaultSession);
+
+    protected internal virtual void ReadExternalData(FArchive archive, ReplayParseSession session)
     {
         while (true)
         {
@@ -719,7 +839,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             _logger?.LogDebug("External data found for netguid {NetGuid}, bits: {NumBits}", netGuid, externalDataNumBits);
 
-            _netGuidCache.ExternalData[netGuid] = new ExternalData()
+            session.NetGuidCache.ExternalData[netGuid] = new ExternalData()
             {
                 Archive = new BinaryReader(archive.ReadMemory((externalDataNumBits + 7) >> 3))
                 {
@@ -802,31 +922,37 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1348
     /// </summary>
-    protected internal virtual void ReadExportData(FArchive archive)
+    protected internal virtual void ReadExportData(FArchive archive) => ReadExportData(archive, DefaultSession);
+
+    protected internal virtual void ReadExportData(FArchive archive, ReplayParseSession session)
     {
-        ReadNetFieldExports(archive);
-        ReadNetExportGuids(archive);
+        ReadNetFieldExports(archive, session);
+        ReadNetExportGuids(archive, session);
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1579
     /// </summary>
-    protected internal virtual void ReadNetExportGuids(FArchive archive)
+    protected internal virtual void ReadNetExportGuids(FArchive archive) => ReadNetExportGuids(archive, DefaultSession);
+
+    protected internal virtual void ReadNetExportGuids(FArchive archive, ReplayParseSession session)
     {
         var numGuids = archive.ReadIntPacked();
         // TODO bIgnoreReceivedExportGUIDs ?
         for (var i = 0; i < numGuids; i++)
         {
             var size = archive.ReadInt32();
-            _exportReader.FillBuffer(archive.ReadMemory(size));
-            InternalLoadObject(_exportReader, true);
+            session.ExportReader.FillBuffer(archive.ReadMemory(size));
+            InternalLoadObject(session.ExportReader, true, session);
         }
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1571
     /// </summary>
-    protected internal virtual void ReadNetFieldExports(FArchive archive)
+    protected internal virtual void ReadNetFieldExports(FArchive archive) => ReadNetFieldExports(archive, DefaultSession);
+
+    protected internal virtual void ReadNetFieldExports(FArchive archive, ReplayParseSession session)
     {
         var numLayoutCmdExports = archive.ReadIntPacked();
         for (var i = 0; i < numLayoutCmdExports; i++)
@@ -840,7 +966,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 var pathName = archive.ReadFString();
                 var numExports = archive.ReadIntPacked();
 
-                if (!_netGuidCache.NetFieldExportGroupMap.TryGetValue(pathName, out group))
+                if (!session.NetGuidCache.NetFieldExportGroupMap.TryGetValue(pathName, out group))
                 {
                     group = new NetFieldExportGroup
                     {
@@ -849,7 +975,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         NetFieldExportsLength = numExports,
                         NetFieldExports = new NetFieldExport[numExports]
                     };
-                    _netGuidCache.AddToExportGroupMap(pathName, group);
+                    session.NetGuidCache.AddToExportGroupMap(pathName, group);
                 }
                 else if (numExports > group.NetFieldExportsLength)
                 {
@@ -867,7 +993,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             }
             else
             {
-                group = _netGuidCache.GetNetFieldExportGroupFromIndex(pathNameIndex);
+                group = session.NetGuidCache.GetNetFieldExportGroupFromIndex(pathNameIndex);
             }
 
             var netField = ReadNetFieldExport(archive);
@@ -892,7 +1018,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L2848
     /// </summary>
-    protected internal virtual void ReadDemoFrameIntoPlaybackPackets(FArchive archive)
+    protected internal virtual void ReadDemoFrameIntoPlaybackPackets(FArchive archive) => ReadDemoFrameIntoPlaybackPackets(archive, DefaultSession);
+
+    protected internal virtual void ReadDemoFrameIntoPlaybackPackets(FArchive archive, ReplayParseSession session)
     {
         if (archive.NetworkVersion >= NetworkVersionHistory.HISTORY_MULTIPLE_LEVELS)
         {
@@ -901,12 +1029,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         var timeSeconds = archive.ReadSingle();
-        CurrentTimeSeconds = timeSeconds;
+        session.CurrentTimeSeconds = timeSeconds;
         _logger?.LogDebug("ReadDemoFrameIntoPlaybackPackets at {TimeSeconds}", timeSeconds);
 
         if (archive.NetworkVersion >= NetworkVersionHistory.HISTORY_LEVEL_STREAMING_FIXES)
         {
-            ReadExportData(archive);
+            ReadExportData(archive, session);
         }
 
         if (archive.HasLevelStreamingFixes())
@@ -940,7 +1068,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         // if (!bForLevelFastForward)
         // Load any custom external data in this frame
-        ReadExternalData(archive);
+        ReadExternalData(archive, session);
         // else skip externalOffset
 
         if (archive.HasGameSpecificFrameData())
@@ -963,7 +1091,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 archive.ReadIntPacked();
             }
 
-            @continue = ReadPacket(archive) switch
+            @continue = ReadPacket(archive, session) switch
             {
                 PacketState.End => false,
                 PacketState.Error => false,
@@ -976,7 +1104,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1409
     /// </summary>
-    protected internal virtual void ReceiveNetFieldExportsCompat(FBitArchive bitArchive)
+    protected internal virtual void ReceiveNetFieldExportsCompat(FBitArchive bitArchive) => ReceiveNetFieldExportsCompat(bitArchive, DefaultSession);
+
+    protected internal virtual void ReceiveNetFieldExportsCompat(FBitArchive bitArchive, ReplayParseSession session)
     {
         var numLayoutCmdExports = bitArchive.ReadUInt32();
         for (var i = 0; i < numLayoutCmdExports; i++)
@@ -989,7 +1119,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 var pathName = bitArchive.ReadFString();
                 var numExports = bitArchive.ReadUInt32();
 
-                if (!_netGuidCache.NetFieldExportGroupMap.TryGetValue(pathName, out group))
+                if (!session.NetGuidCache.NetFieldExportGroupMap.TryGetValue(pathName, out group))
                 {
                     group = new NetFieldExportGroup
                     {
@@ -998,12 +1128,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         NetFieldExportsLength = numExports,
                         NetFieldExports = new NetFieldExport[numExports]
                     };
-                    _netGuidCache.AddToExportGroupMap(pathName, group);
+                    session.NetGuidCache.AddToExportGroupMap(pathName, group);
                 }
             }
             else
             {
-                group = _netGuidCache.GetNetFieldExportGroupFromIndex(pathNameIndex);
+                group = session.NetGuidCache.GetNetFieldExportGroupFromIndex(pathNameIndex);
             }
 
             var netField = ReadNetFieldExport(bitArchive);
@@ -1028,6 +1158,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L804
     /// </summary>
     protected internal virtual NetworkGUID InternalLoadObject(FArchive archive, bool isExportingNetGUIDBunch, int internalLoadObjectRecursionCount = 0)
+        => InternalLoadObject(archive, isExportingNetGUIDBunch, DefaultSession, internalLoadObjectRecursionCount);
+
+    protected internal virtual NetworkGUID InternalLoadObject(FArchive archive, bool isExportingNetGUIDBunch, ReplayParseSession session, int internalLoadObjectRecursionCount = 0)
     {
         if (internalLoadObjectRecursionCount > 16)
         {
@@ -1052,7 +1185,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             if (flags.HasFlag(ExportFlags.bHasPath))
             {
                 // outerGuid
-                InternalLoadObject(archive, true, internalLoadObjectRecursionCount + 1);
+                InternalLoadObject(archive, true, session, internalLoadObjectRecursionCount + 1);
                 var pathName = archive.ReadFString();
 
                 if (flags.HasFlag(ExportFlags.bHasNetworkChecksum))
@@ -1063,7 +1196,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
                 if (isExportingNetGUIDBunch)
                 {
-                    _netGuidCache.NetGuidToPathName[netGuid.Value] = pathName.RemoveAllPathPrefixes();
+                    session.NetGuidCache.NetGuidToPathName[netGuid.Value] = pathName.RemoveAllPathPrefixes();
                 }
 
                 return netGuid;
@@ -1077,14 +1210,16 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L1203
     /// </summary>
-    protected internal virtual void ReceiveNetGUIDBunch(FBitArchive bitArchive)
+    protected internal virtual void ReceiveNetGUIDBunch(FBitArchive bitArchive) => ReceiveNetGUIDBunch(bitArchive, DefaultSession);
+
+    protected internal virtual void ReceiveNetGUIDBunch(FBitArchive bitArchive, ReplayParseSession session)
     {
         var bHasRepLayoutExport = bitArchive.ReadBit();
 
         if (bHasRepLayoutExport)
         {
             // We need to keep this around to ensure we don't break backwards compatability.
-            ReceiveNetFieldExportsCompat(bitArchive);
+            ReceiveNetFieldExportsCompat(bitArchive, session);
             return;
         }
 
@@ -1098,7 +1233,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         var numGUIDsRead = 0;
         while (numGUIDsRead < numGUIDsInBunch)
         {
-            InternalLoadObject(bitArchive, true);
+            InternalLoadObject(bitArchive, true, session);
             numGUIDsRead++;
         }
     }
@@ -1107,13 +1242,18 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L384
     /// </summary>
     protected internal virtual void ReceivedRawBunch(DataBunch bunch) =>
+        ReceivedRawBunch(bunch, DefaultSession);
+
+    protected internal virtual void ReceivedRawBunch(DataBunch bunch, ReplayParseSession session) =>
         // bDeleted =
-        ReceivedNextBunch(bunch);// if (bDeleted) return;// else { We shouldn't hit this path on 100% reliable connections }
+        ReceivedNextBunch(bunch, session);// if (bDeleted) return;// else { We shouldn't hit this path on 100% reliable connections }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L517
     /// </summary>
-    protected internal virtual void ReceivedNextBunch(DataBunch bunch)
+    protected internal virtual void ReceivedNextBunch(DataBunch bunch) => ReceivedNextBunch(bunch, DefaultSession);
+
+    protected internal virtual void ReceivedNextBunch(DataBunch bunch, ReplayParseSession session)
     {
         // We received the next bunch. Basically at this point:
         // -We know this is in order if reliable
@@ -1125,18 +1265,18 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         {
             // Reliables should be ordered properly at this point
             //check(Bunch.ChSequence == Connection->InReliable[Bunch.ChIndex] + 1);
-            InReliable = bunch.ChSequence;
+            session.InReliable = bunch.ChSequence;
         }
 
         if (bunch.bPartial)
         {
             if (bunch.bPartialInitial)
             {
-                if (PartialBunch != null)
+                if (session.PartialBunch != null)
                 {
-                    if (!PartialBunch.bPartialFinal)
+                    if (!session.PartialBunch.bPartialFinal)
                     {
-                        if (PartialBunch.bReliable)
+                        if (session.PartialBunch.bReliable)
                         {
                             if (bunch.bReliable)
                             {
@@ -1149,11 +1289,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         }
                         // Incomplete partial bunch.
                     }
-                    PartialBunch = null;
+                    session.PartialBunch = null;
                 }
 
                 // InPartialBunch = new FInBunch(Bunch, false);
-                PartialBunch = new DataBunch(bunch);
+                session.PartialBunch = new DataBunch(bunch);
                 var bitsLeft = bunch.Archive.GetBitsLeft();
                 if (!bunch.bHasPackageMapExports && bitsLeft > 0)
                 {
@@ -1181,25 +1321,25 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 // -Reliability flag matches
                 var bSequenceMatches = false;
 
-                if (PartialBunch != null)
+                if (session.PartialBunch != null)
                 {
-                    var bReliableSequencesMatches = bunch.ChSequence == PartialBunch.ChSequence + 1;
-                    var bUnreliableSequenceMatches = bReliableSequencesMatches || (bunch.ChSequence == PartialBunch.ChSequence);
+                    var bReliableSequencesMatches = bunch.ChSequence == session.PartialBunch.ChSequence + 1;
+                    var bUnreliableSequenceMatches = bReliableSequencesMatches || (bunch.ChSequence == session.PartialBunch.ChSequence);
 
                     // Unreliable partial bunches use the packet sequence, and since we can merge multiple bunches into a single packet,
                     // it's perfectly legal for the ChSequence to match in this case.
                     // Reliable partial bunches must be in consecutive order though
-                    bSequenceMatches = PartialBunch.bReliable ? bReliableSequencesMatches : bUnreliableSequenceMatches;
+                    bSequenceMatches = session.PartialBunch.bReliable ? bReliableSequencesMatches : bUnreliableSequenceMatches;
                 }
 
                 // if (InPartialBunch && !InPartialBunch->bPartialFinal && bSequenceMatches && InPartialBunch->bReliable == Bunch.bReliable)
-                if (PartialBunch != null && !PartialBunch.bPartialFinal && bSequenceMatches && PartialBunch.bReliable == bunch.bReliable)
+                if (session.PartialBunch != null && !session.PartialBunch.bPartialFinal && bSequenceMatches && session.PartialBunch.bReliable == bunch.bReliable)
                 {
                     var bitsLeft = bunch.Archive.GetBitsLeft();
                     _logger?.LogDebug("Merging Partial Bunch: {BitsLeft} bits", bitsLeft);
                     if (!bunch.bHasPackageMapExports && bitsLeft > 0)
                     {
-                        PartialBunch.Archive.AppendDataFromChecked(bunch.Archive.ReadBits(bitsLeft), bitsLeft);
+                        session.PartialBunch.Archive.AppendDataFromChecked(bunch.Archive.ReadBits(bitsLeft), bitsLeft);
                     }
 
                     // Only the final partial bunch should ever be non byte aligned. This is enforced during partial bunch creation
@@ -1211,7 +1351,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     }
 
                     // Advance the sequence of the current partial bunch so we know what to expect next
-                    PartialBunch.ChSequence = bunch.ChSequence;
+                    session.PartialBunch.ChSequence = bunch.ChSequence;
 
                     if (bunch.bPartialFinal)
                     {
@@ -1224,13 +1364,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         }
 
                         // HandleBunch = InPartialBunch;
-                        PartialBunch.bPartialFinal = true;
-                        PartialBunch.bClose = bunch.bClose;
-                        PartialBunch.bDormant = bunch.bDormant;
-                        PartialBunch.CloseReason = bunch.CloseReason;
-                        PartialBunch.bIsReplicationPaused = bunch.bIsReplicationPaused;
-                        PartialBunch.bHasMustBeMappedGUIDs = bunch.bHasMustBeMappedGUIDs;
-                        ReceivedSequencedBunch(PartialBunch);
+                        session.PartialBunch.bPartialFinal = true;
+                        session.PartialBunch.bClose = bunch.bClose;
+                        session.PartialBunch.bDormant = bunch.bDormant;
+                        session.PartialBunch.CloseReason = bunch.CloseReason;
+                        session.PartialBunch.bIsReplicationPaused = bunch.bIsReplicationPaused;
+                        session.PartialBunch.bHasMustBeMappedGUIDs = bunch.bHasMustBeMappedGUIDs;
+                        ReceivedSequencedBunch(session.PartialBunch, session);
                         return;
                     }
                     return;
@@ -1246,23 +1386,25 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         // Receive it in sequence.
-        ReceivedSequencedBunch(bunch);
+        ReceivedSequencedBunch(bunch, session);
     }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L348
     /// </summary>
-    protected internal virtual bool ReceivedSequencedBunch(DataBunch bunch)
+    protected internal virtual bool ReceivedSequencedBunch(DataBunch bunch) => ReceivedSequencedBunch(bunch, DefaultSession);
+
+    protected internal virtual bool ReceivedSequencedBunch(DataBunch bunch, ReplayParseSession session)
     {
-        ReceivedActorBunch(bunch);
+        ReceivedActorBunch(bunch, session);
 
         // We have fully received the bunch, so process it.
         if (bunch.bClose)
         {
             //ConditionalCleanUp(false, Bunch.CloseReason);
             // lots of stuff is happening here, but maybe this is enough... :)
-            Channels[bunch.ChIndex] = null;
-            OnChannelClosed(bunch.ChIndex, Channels[bunch.ChIndex]?.Actor?.ActorNetGUID);
+            session.Channels[bunch.ChIndex] = null;
+            OnChannelClosed(session, bunch.ChIndex, session.Channels[bunch.ChIndex]?.Actor?.ActorNetGUID);
             return true;
         }
 
@@ -1272,7 +1414,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L2298
     /// </summary>
-    protected internal virtual void ReceivedActorBunch(DataBunch bunch)
+    protected internal virtual void ReceivedActorBunch(DataBunch bunch) => ReceivedActorBunch(bunch, DefaultSession);
+
+    protected internal virtual void ReceivedActorBunch(DataBunch bunch, ReplayParseSession session)
     {
         if (bunch.bHasMustBeMappedGUIDs)
         {
@@ -1284,7 +1428,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             }
         }
 
-        ProcessBunch(bunch);
+        ProcessBunch(bunch, session);
     }
 
     /// <summary>
@@ -1317,9 +1461,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L2411
     /// </summary>
-    protected internal virtual void ProcessBunch(DataBunch bunch)
+    protected internal virtual void ProcessBunch(DataBunch bunch) => ProcessBunch(bunch, DefaultSession);
+
+    protected internal virtual void ProcessBunch(DataBunch bunch, ReplayParseSession session)
     {
-        var channel = Channels[bunch.ChIndex];
+        var channel = session.Channels[bunch.ChIndex];
 
         if (channel != null && channel.Actor is null)
         {
@@ -1335,7 +1481,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
                 // SerializeNewActor
                 // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/PackageMapClient.cpp#L257
-                ActorNetGUID = InternalLoadObject(bunch.Archive, false)
+                ActorNetGUID = InternalLoadObject(bunch.Archive, false, session)
             };
 
             if (bunch.Archive.AtEnd() && inActor.ActorNetGUID.IsDynamic())
@@ -1345,11 +1491,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             if (inActor.ActorNetGUID.IsDynamic())
             {
-                inActor.Archetype = InternalLoadObject(bunch.Archive, false);
+                inActor.Archetype = InternalLoadObject(bunch.Archive, false, session);
 
                 if (bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_NEW_ACTOR_OVERRIDE_LEVEL)
                 {
-                    inActor.Level = InternalLoadObject(bunch.Archive, false);
+                    inActor.Level = InternalLoadObject(bunch.Archive, false, session);
                 }
 
                 inActor.Location = ConditionallySerializeQuantizedVector(bunch.Archive, 0, 0, 0);
@@ -1368,13 +1514,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             }
 
             channel.Actor = inActor;
-            OnChannelOpened(channel.ChannelIndex, inActor.ActorNetGUID);
+            OnChannelOpened(session, channel.ChannelIndex, inActor.ActorNetGUID);
 
             // OnActorChannelOpen
             // see https://github.com/EpicGames/UnrealEngine/blob/6c20d9831a968ad3cb156442bebb41a883e62152/Engine/Source/Runtime/Engine/Private/PlayerController.cpp#L1338
-            if (_netGuidCache.TryGetPathName(channel.ArchetypeId ?? 0, out var path))
+            if (session.NetGuidCache.TryGetPathName(channel.ArchetypeId ?? 0, out var path))
             {
-                if (_netFieldParser.PlayerControllerGroups.Contains(path))
+                if (session.NetFieldParser.PlayerControllerGroups.Contains(path))
                 {
                     // netPlayerIndex
                     bunch.Archive.ReadByte();
@@ -1385,7 +1531,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         //  Read chunks of actor content
         while (!bunch.Archive.AtEnd())
         {
-            var repObject = ReadContentBlockPayload(bunch, out var bObjectDeleted, out var bHasRepLayout, out var payload);
+            var repObject = ReadContentBlockPayload(bunch, out var bObjectDeleted, out var bHasRepLayout, out var payload, session);
 
             // Infinite-loop guard (matches UE UActorChannel::ProcessBunch, which checks Bunch.IsError()
             // immediately after ReadContentBlockPayload). A desynced/overrun content block leaves the
@@ -1396,7 +1542,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             // fired first.
             if (bunch.Archive.IsError)
             {
-                _logger?.LogWarning("UActorChannel::ProcessBunch: ReadContentBlockPayload errored; aborting bunch {BunchIndex}", bunchIndex);
+                _logger?.LogWarning("UActorChannel::ProcessBunch: ReadContentBlockPayload errored; aborting bunch {BunchIndex}", session.BunchIndex);
                 break;
             }
 
@@ -1416,7 +1562,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
                 if (bunch.Archive.IsError)
                 {
-                    _logger?.LogWarning("UActorChannel::ReceivedBunch: ReadContentBlockPayload FAILED. bunch: {BunchIndex}", bunchIndex);
+                    _logger?.LogWarning("UActorChannel::ReceivedBunch: ReadContentBlockPayload FAILED. bunch: {BunchIndex}", session.BunchIndex);
                     break;
                 }
 
@@ -1426,7 +1572,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     continue;
                 }
 
-                if (!ReceivedReplicatorBunch(bunch, bunch.Archive, repObject, bHasRepLayout))
+                if (!ReceivedReplicatorBunch(bunch, bunch.Archive, repObject, bHasRepLayout, session))
                 {
                     _logger?.LogInformation("UActorChannel::ProcessBunch: Replicator.ReceivedBunch returned false");
                     continue;
@@ -1443,8 +1589,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Private/DataReplication.cpp#L896
     /// </summary>
     protected internal virtual bool ReceivedReplicatorBunch(DataBunch bunch, FBitArchive archive, uint? repObject, bool bHasRepLayout)
+        => ReceivedReplicatorBunch(bunch, archive, repObject, bHasRepLayout, DefaultSession);
+
+    protected internal virtual bool ReceivedReplicatorBunch(DataBunch bunch, FBitArchive archive, uint? repObject, bool bHasRepLayout, ReplayParseSession session)
     {
-        var netFieldExportGroup = _netGuidCache.GetNetFieldExportGroup(repObject);
+        var netFieldExportGroup = session.NetGuidCache.GetNetFieldExportGroup(repObject);
 
         if (netFieldExportGroup is null)
         {
@@ -1455,12 +1604,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         // Handle replayout properties
         if (bHasRepLayout)
         {
-            if (!ReceiveProperties(archive, netFieldExportGroup, bunch.ChIndex, out _))
+            if (!ReceiveProperties(archive, netFieldExportGroup, bunch.ChIndex, out _, session))
             {
                 return false;
             }
 
-            ReceiveExternalData(netFieldExportGroup, bunch.ChIndex);
+            ReceiveExternalData(netFieldExportGroup, bunch.ChIndex, session);
         }
 
         // moved from ReadFieldHeaderAndPayload to here to save a search for ClassNetCache if not needed
@@ -1469,7 +1618,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return true;
         }
 
-        if (!_netGuidCache.TryGetClassNetCache(netFieldExportGroup.PathName, out var classNetCache, bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME))
+        if (!session.NetGuidCache.TryGetClassNetCache(netFieldExportGroup.PathName, out var classNetCache, bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME))
         {
             _logger?.LogDebug("Couldnt find ClassNetCache for {GroupPath}", netFieldExportGroup.PathName);
             return false;
@@ -1505,18 +1654,18 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     continue;
                 }
 
-                if (!_netFieldParser.WillReadClassNetCache(classNetCache.PathName))
+                if (!session.NetFieldParser.WillReadClassNetCache(classNetCache.PathName))
                 {
                     continue;
                 }
 
-                if (_netFieldParser.TryGetClassNetCacheProperty(fieldCache.Name, classNetCache.PathName, out var classNetProperty))
+                if (session.NetFieldParser.TryGetClassNetCacheProperty(fieldCache.Name, classNetCache.PathName, out var classNetProperty))
                 {
                     if (classNetProperty.IsFunction)
                     {
                         // Handle function call
-                        var functionGroup = _netGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
-                        if (!ReceivedRPC(archive, functionGroup, bunch.ChIndex))
+                        var functionGroup = session.NetGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
+                        if (!ReceivedRPC(archive, functionGroup, bunch.ChIndex, session))
                         {
                             return false;
                         }
@@ -1526,24 +1675,24 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         // Handle property
                         if (classNetProperty.IsCustomStruct)
                         {
-                            if (!ReceiveCustomProperty(archive, classNetCache, fieldCache, bunch.ChIndex))
+                            if (!ReceiveCustomProperty(archive, classNetCache, fieldCache, bunch.ChIndex, session))
                             {
-                                _logger?.LogWarning("Failed to parse custom property {pathName} {name} (bunchIndex: {bunchIndex})", classNetCache.PathName, fieldCache.Name, bunchIndex);
+                                _logger?.LogWarning("Failed to parse custom property {pathName} {name} (bunchIndex: {bunchIndex})", classNetCache.PathName, fieldCache.Name, session.BunchIndex);
                                 continue;
                             }
                         }
                         else
                         {
-                            var group = _netGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
-                            if (group is null || !_netFieldParser.WillReadType(group.PathName))
+                            var group = session.NetGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
+                            if (group is null || !session.NetFieldParser.WillReadType(group.PathName))
                             {
                                 continue;
                             }
 
-                            if (!ReceiveCustomDeltaProperty(archive, group, bunch.ChIndex, classNetProperty.EnablePropertyChecksum))
+                            if (!ReceiveCustomDeltaProperty(archive, group, bunch.ChIndex, classNetProperty.EnablePropertyChecksum, session))
                             {
                                 //FieldCache->bIncompatible = true; TODO?
-                                _logger?.LogWarning("Failed to parse custom delta property {name} (bunchIndex: {bunchIndex})", fieldCache.Name, bunchIndex);
+                                _logger?.LogWarning("Failed to parse custom delta property {name} (bunchIndex: {bunchIndex})", fieldCache.Name, session.BunchIndex);
                                 continue;
                             }
                         }
@@ -1571,8 +1720,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// There is no info in UE on how to handle external data.
     /// </summary>
     protected internal virtual bool ReceiveExternalData(NetFieldExportGroup group, uint channelIndex)
+        => ReceiveExternalData(group, channelIndex, DefaultSession);
+
+    protected internal virtual bool ReceiveExternalData(NetFieldExportGroup group, uint channelIndex, ReplayParseSession session)
     {
-        var channel = Channels[channelIndex];
+        var channel = session.Channels[channelIndex];
         if (channel is null)
         {
             _logger?.LogError("No channel found for {ChannelIndex}", channelIndex);
@@ -1586,9 +1738,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         _logger?.LogDebug("ReceiveExternalData: group {GroupPath}", group.PathName);
-        if (_netGuidCache.TryGetExternalData(channel.Actor?.ActorNetGUID?.Value, out var externalData))
+        if (session.NetGuidCache.TryGetExternalData(channel.Actor?.ActorNetGUID?.Value, out var externalData))
         {
-            OnExternalDataRead(channelIndex, externalData);
+            OnExternalDataRead(session, channelIndex, externalData);
         }
 
         return true;
@@ -1599,6 +1751,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/8776a8e357afff792806b997fbbd8e715111a271/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L5801
     /// </summary>
     protected internal virtual bool ReceivedRPC(FBitArchive reader, NetFieldExportGroup? netFieldExportGroup, uint channelIndex)
+        => ReceivedRPC(reader, netFieldExportGroup, channelIndex, DefaultSession);
+
+    protected internal virtual bool ReceivedRPC(FBitArchive reader, NetFieldExportGroup? netFieldExportGroup, uint channelIndex, ReplayParseSession session)
     {
         if (netFieldExportGroup is null)
         {
@@ -1606,17 +1761,17 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        ReceiveProperties(reader, netFieldExportGroup, channelIndex, out _);
+        ReceiveProperties(reader, netFieldExportGroup, channelIndex, out _, session);
 
         if (reader.IsError)
         {
-            _logger?.LogWarning("ReceivedRPC: ReceivePropertiesForRPC - Reader.IsError() == true (bunch: {BunchIndex})", bunchIndex);
+            _logger?.LogWarning("ReceivedRPC: ReceivePropertiesForRPC - Reader.IsError() == true (bunch: {BunchIndex})", session.BunchIndex);
             return false;
         }
 
-        if (Channels[channelIndex]?.IsIgnoringGroup(netFieldExportGroup.PathName) != true && _netFieldParser.WillReadType(netFieldExportGroup.PathName) && !reader.AtEnd())
+        if (session.Channels[channelIndex]?.IsIgnoringGroup(netFieldExportGroup.PathName) != true && session.NetFieldParser.WillReadType(netFieldExportGroup.PathName) && !reader.AtEnd())
         {
-            _logger?.LogWarning("ReceivedRPC: ReceivePropertiesForRPC - Mismatch read. (bunch: {BunchIndex})", bunchIndex);
+            _logger?.LogWarning("ReceivedRPC: ReceivePropertiesForRPC - Mismatch read. (bunch: {BunchIndex})", session.BunchIndex);
             return false;
         }
 
@@ -1632,27 +1787,30 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <param name="channelIndex"></param>
     /// <returns></returns>
     protected internal virtual bool ReceiveCustomProperty(FBitArchive reader, NetFieldExportGroup classNetCache, NetFieldExport fieldCache, uint channelIndex)
+        => ReceiveCustomProperty(reader, classNetCache, fieldCache, channelIndex, DefaultSession);
+
+    protected internal virtual bool ReceiveCustomProperty(FBitArchive reader, NetFieldExportGroup classNetCache, NetFieldExport fieldCache, uint channelIndex, ReplayParseSession session)
     {
-        var export = _netFieldParser.CreatePropertyType(classNetCache.PathName, fieldCache.Name);
+        var export = session.NetFieldParser.CreatePropertyType(classNetCache.PathName, fieldCache.Name);
         if (export != null)
         {
             var numBits = reader.GetBitsLeft();
-            _cmdReader.FillBitsFrom(reader, numBits);
-            export.Serialize(_cmdReader);
+            session.CmdReader.FillBitsFrom(reader, numBits);
+            export.Serialize(session.CmdReader);
 
-            if (_cmdReader.IsError)
+            if (session.CmdReader.IsError)
             {
-                _logger?.LogWarning("Custom Property {FieldName} caused error when reading (bits: {LastBit})", fieldCache.Name, _cmdReader.LastBit);
+                _logger?.LogWarning("Custom Property {FieldName} caused error when reading (bits: {LastBit})", fieldCache.Name, session.CmdReader.LastBit);
             }
 
-            if (!_cmdReader.AtEnd())
+            if (!session.CmdReader.AtEnd())
             {
-                _logger?.LogWarning("Custom Property {name} didnt read proper number of bits: {bitsLeft} out of {bits}", fieldCache.Name, (_cmdReader.LastBit - _cmdReader.GetBitsLeft()), _cmdReader.LastBit);
+                _logger?.LogWarning("Custom Property {name} didnt read proper number of bits: {bitsLeft} out of {bits}", fieldCache.Name, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), session.CmdReader.LastBit);
             }
 
-            (export as IResolvable)?.Resolve(_netGuidCache);
+            (export as IResolvable)?.Resolve(session.NetGuidCache);
 
-            OnExportRead(channelIndex, export as INetFieldExportGroup);
+            OnExportRead(session, channelIndex, export as INetFieldExportGroup);
 
             return true;
         }
@@ -1663,6 +1821,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/8776a8e357afff792806b997fbbd8e715111a271/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L3744
     /// </summary>
     protected internal virtual bool ReceiveCustomDeltaProperty(FBitArchive reader, NetFieldExportGroup group, uint channelIndex, bool enablePropertyChecksum)
+        => ReceiveCustomDeltaProperty(reader, group, channelIndex, enablePropertyChecksum, DefaultSession);
+
+    protected internal virtual bool ReceiveCustomDeltaProperty(FBitArchive reader, NetFieldExportGroup group, uint channelIndex, bool enablePropertyChecksum, ReplayParseSession session)
     {
         if (reader.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_FAST_ARRAY_DELTA_STRUCT)
         {
@@ -1675,7 +1836,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         //var staticArrayIndex = reader.ReadIntPacked();
 
         // We should only be receiving custom delta properties (since RepLayout handles the rest)
-        if (NetDeltaSerialize(reader, group, channelIndex, enablePropertyChecksum))
+        if (NetDeltaSerialize(reader, group, channelIndex, enablePropertyChecksum, session))
         {
             // Successfully received it.
             return true;
@@ -1699,8 +1860,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/8776a8e357afff792806b997fbbd8e715111a271/Engine/Source/Runtime/Engine/Classes/Engine/NetSerialization.h#L1064
     /// </summary>
     protected internal virtual bool NetDeltaSerialize(FBitArchive reader, NetFieldExportGroup group, uint channelIndex, bool enablePropertyChecksum)
+        => NetDeltaSerialize(reader, group, channelIndex, enablePropertyChecksum, DefaultSession);
+
+    protected internal virtual bool NetDeltaSerialize(FBitArchive reader, NetFieldExportGroup group, uint channelIndex, bool enablePropertyChecksum, ReplayParseSession session)
     {
-        // https://github.com/EpicGames/UnrealEngine/blob/8776a8e357afff792806b997fbbd8e715111a271/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L6302
+        // https://github.com/EpicGames/UnrealEngine/blob/8776a8e357afff792806b997fbbd8e71511a271/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L6302
         // DeltaSerializeFastArrayProperty
 
         // Read header
@@ -1717,12 +1881,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             for (var i = 0; i < header.NumDeletes; ++i)
             {
                 var elementIndex = reader.ReadInt32();
-                _deltaUpdate.Deleted = true;
-                _deltaUpdate.ElementIndex = elementIndex;
-                _deltaUpdate.Export = null;
-                _deltaUpdate.ChannelIndex = channelIndex;
+                session.DeltaUpdate.Deleted = true;
+                session.DeltaUpdate.ElementIndex = elementIndex;
+                session.DeltaUpdate.Export = null;
+                session.DeltaUpdate.ChannelIndex = channelIndex;
 
-                OnNetDeltaRead(channelIndex, _deltaUpdate);
+                OnNetDeltaRead(session, channelIndex, session.DeltaUpdate);
             }
         }
 
@@ -1732,13 +1896,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             var elementIndex = reader.ReadInt32();
 
             // https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Private/DataReplication.cpp#L896
-            ReceiveProperties(reader, group, channelIndex, out var export, !enablePropertyChecksum, netDeltaUpdate: true);
+            ReceiveProperties(reader, group, channelIndex, out var export, session, !enablePropertyChecksum, netDeltaUpdate: true);
 
-            _deltaUpdate.Deleted = true;
-            _deltaUpdate.ElementIndex = elementIndex;
-            _deltaUpdate.Export = export;
-            _deltaUpdate.ChannelIndex = channelIndex;
-            OnNetDeltaRead(channelIndex, _deltaUpdate);
+            session.DeltaUpdate.Deleted = true;
+            session.DeltaUpdate.ElementIndex = elementIndex;
+            session.DeltaUpdate.Export = export;
+            session.DeltaUpdate.ChannelIndex = channelIndex;
+            OnNetDeltaRead(session, channelIndex, session.DeltaUpdate);
         }
 
         return true;
@@ -1750,10 +1914,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     ///  https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Private/RepLayout.cpp#L3022
     /// </summary>
     protected internal virtual bool ReceiveProperties(FBitArchive archive, NetFieldExportGroup group, uint channelIndex, [NotNullWhen(returnValue: true)] out INetFieldExportGroup? exportGroup, bool enablePropertyChecksum = true, bool netDeltaUpdate = false)
+        => ReceiveProperties(archive, group, channelIndex, out exportGroup, DefaultSession, enablePropertyChecksum, netDeltaUpdate);
+
+    protected internal virtual bool ReceiveProperties(FBitArchive archive, NetFieldExportGroup group, uint channelIndex, [NotNullWhen(returnValue: true)] out INetFieldExportGroup? exportGroup, ReplayParseSession session, bool enablePropertyChecksum = true, bool netDeltaUpdate = false)
     {
         exportGroup = default;
 
-        var channel = Channels[channelIndex];
+        var channel = session.Channels[channelIndex];
         if (channel is null)
         {
             _logger?.LogError("No channel found for {ChannelIndex}", channelIndex);
@@ -1766,7 +1933,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        if (!_netFieldParser.WillReadType(group.PathName))
+        if (!session.NetFieldParser.WillReadType(group.PathName))
         {
             _logger?.LogInformation("Not reading type {GroupPath}", group.PathName);
             channel.IgnoreGroup(group.PathName);
@@ -1793,7 +1960,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         _logger?.LogDebug("ReceiveProperties: group {GroupPath}", group.PathName);
-        exportGroup = _netFieldParser.CreateType(group.PathName);
+        exportGroup = session.NetFieldParser.CreateType(group.PathName);
 
         if (exportGroup is null)
         {
@@ -1848,35 +2015,35 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             hasdata = true;
             try
             {
-                _cmdReader.FillBitsFrom(archive, (int)numBits);
-                if (!_netFieldParser.ReadField(exportGroup, export, handle, group, _cmdReader))
+                session.CmdReader.FillBitsFrom(archive, (int)numBits);
+                if (!session.NetFieldParser.ReadField(exportGroup, export, handle, group, session.CmdReader))
                 {
                     // Set field incompatible since we couldnt (or didnt want to) parse it.
                     export.Incompatible = true;
                 }
 
 
-                if (_cmdReader.IsError)
+                if (session.CmdReader.IsError)
                 {
                     _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) caused error when reading (bits: {numBits})", export.Name, handle, group.PathName, numBits);
                     export.Incompatible = true;
 #if DEBUG
                     Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) caused error when reading (bits: {numBits}, group: {group.PathName})");
-                    _cmdReader.Reset();
-                    Debug($"cmd-{export.Name}-{numBits}", "cmds", _cmdReader.ReadBits(_cmdReader.GetBitsLeft()));
+                    session.CmdReader.Reset();
+                    Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
 #endif
                     continue;
                 }
 
-                if (!_cmdReader.AtEnd())
+                if (!session.CmdReader.AtEnd())
                 {
-                    _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, (_cmdReader.LastBit - _cmdReader.GetBitsLeft()), numBits);
+                    _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), numBits);
                     export.Incompatible = true;
 
 #if DEBUG
-                    Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {(_cmdReader.LastBit - _cmdReader.GetBitsLeft())} out of {numBits}");
-                    _cmdReader.Reset();
-                    Debug($"cmd-{export.Name}-{numBits}", "cmds", _cmdReader.ReadBits(_cmdReader.GetBitsLeft()));
+                    Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {(session.CmdReader.LastBit - session.CmdReader.GetBitsLeft())} out of {numBits}");
+                    session.CmdReader.Reset();
+                    Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
 #endif
                     continue;
                 }
@@ -1892,10 +2059,10 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         if (!netDeltaUpdate && hasdata)
         {
-            OnExportRead(channelIndex, exportGroup);
+            OnExportRead(session, channelIndex, exportGroup);
         }
 
-        if (Channels[channelIndex] is { } currentChannel && currentChannel.IsIgnoringGroup(group.PathName) && _parseMode != ParseMode.Debug)
+        if (session.Channels[channelIndex] is { } currentChannel && currentChannel.IsIgnoringGroup(group.PathName) && _parseMode != ParseMode.Debug)
         {
             currentChannel.IgnoreGroup(group.PathName);
         }
@@ -1951,9 +2118,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L3391
     /// </summary>
     protected internal virtual uint? ReadContentBlockPayload(DataBunch bunch, out bool bObjectDeleted, out bool bOutHasRepLayout, out uint? payload)
+        => ReadContentBlockPayload(bunch, out bObjectDeleted, out bOutHasRepLayout, out payload, DefaultSession);
+
+    protected internal virtual uint? ReadContentBlockPayload(DataBunch bunch, out bool bObjectDeleted, out bool bOutHasRepLayout, out uint? payload, ReplayParseSession session)
     {
         // Read the content block header and payload
-        var repObject = ReadContentBlockHeader(bunch, out bOutHasRepLayout, out bObjectDeleted);
+        var repObject = ReadContentBlockHeader(bunch, out bOutHasRepLayout, out bObjectDeleted, session);
         payload = null;
 
         if (bObjectDeleted)
@@ -1970,6 +2140,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L3175
     /// </summary>
     protected internal virtual uint? ReadContentBlockHeader(DataBunch bunch, out bool bOutHasRepLayout, out bool bObjectDeleted)
+        => ReadContentBlockHeader(bunch, out bOutHasRepLayout, out bObjectDeleted, DefaultSession);
+
+    protected internal virtual uint? ReadContentBlockHeader(DataBunch bunch, out bool bOutHasRepLayout, out bool bObjectDeleted, ReplayParseSession session)
     {
         bObjectDeleted = false;
         bOutHasRepLayout = bunch.Archive.ReadBit();
@@ -1977,12 +2150,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         if (bIsActor)
         {
             // If this is for the actor on the channel, we don't need to read anything else
-            return Channels[bunch.ChIndex]?.ArchetypeId ?? Channels[bunch.ChIndex]?.ActorId;
+            return session.Channels[bunch.ChIndex]?.ArchetypeId ?? session.Channels[bunch.ChIndex]?.ActorId;
         }
 
         // We need to handle a sub-object
         // Manually serialize the object so that we can get the NetGUID (in order to assign it if we spawn the object here)
-        var netGuid = InternalLoadObject(bunch.Archive, false);
+        var netGuid = InternalLoadObject(bunch.Archive, false, session);
 
         var bStablyNamed = bunch.Archive.ReadBit();
         if (bStablyNamed)
@@ -2014,7 +2187,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         if (bSerializeClass)
         {
             // Serialize the class in case we have to spawn it.
-            classNetGUID = InternalLoadObject(bunch.Archive, false);
+            classNetGUID = InternalLoadObject(bunch.Archive, false, session);
 
             bDeleteSubObject = !classNetGUID.IsValid();
         }
@@ -2031,7 +2204,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             if (!bActorIsOuter)
             {
                 // outerobject
-                InternalLoadObject(bunch.Archive, false);
+                InternalLoadObject(bunch.Archive, false, session);
             }
         }
 
@@ -2041,7 +2214,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/NetConnection.cpp#L1007
     /// </summary>
-    protected internal virtual void ReceivedRawPacket(ReadOnlyMemory<byte> packet)
+    protected internal virtual void ReceivedRawPacket(ReadOnlyMemory<byte> packet) => ReceivedRawPacket(packet, DefaultSession);
+
+    protected internal virtual void ReceivedRawPacket(ReadOnlyMemory<byte> packet, ReplayParseSession session)
     {
         var span = packet.Span;
         var lastByte = span[^1];
@@ -2050,19 +2225,19 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         {
             var bitSize = (packet.Length * 8) - 1 - (System.Numerics.BitOperations.LeadingZeroCount((uint)lastByte) - 24);
 
-            _packetReader.FillBuffer(packet, bitSize);
+            session.PacketReader.FillBuffer(packet, bitSize);
             try
             {
-                ReceivedPacket(_packetReader);
+                ReceivedPacket(session.PacketReader, session);
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex, "ReceivedPacket failed, index: {PacketIndex}", packetIndex);
+                _logger?.LogError(ex, "ReceivedPacket failed, index: {PacketIndex}", session.PacketIndex);
             }
         }
         else
         {
-            _logger?.LogError("Malformed packet: Received packet with 0's in last byte of packet, index: {PacketIndex}", packetIndex);
+            _logger?.LogError("Malformed packet: Received packet with 0's in last byte of packet, index: {PacketIndex}", session.PacketIndex);
             throw new MalformedPacketException("Malformed packet: Received packet with 0's in last byte of packet");
         }
     }
@@ -2070,7 +2245,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/NetConnection.cpp#L1007
     /// </summary>
-    protected internal virtual void ReceivedRawPacket(ReadOnlySpan<byte> packet)
+    protected internal virtual void ReceivedRawPacket(ReadOnlySpan<byte> packet) => ReceivedRawPacket(packet, DefaultSession);
+
+    protected internal virtual void ReceivedRawPacket(ReadOnlySpan<byte> packet, ReplayParseSession session)
     {
         var lastByte = packet[^1];
 
@@ -2078,19 +2255,19 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         {
             var bitSize = (packet.Length * 8) - 1 - (System.Numerics.BitOperations.LeadingZeroCount((uint)lastByte) - 24);
 
-            _packetReader.FillBuffer(packet, bitSize);
+            session.PacketReader.FillBuffer(packet, bitSize);
             try
             {
-                ReceivedPacket(_packetReader);
+                ReceivedPacket(session.PacketReader, session);
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex, "ReceivedPacket failed, index: {PacketIndex}", packetIndex);
+                _logger?.LogError(ex, "ReceivedPacket failed, index: {PacketIndex}", session.PacketIndex);
             }
         }
         else
         {
-            _logger?.LogError("Malformed packet: Received packet with 0's in last byte of packet, index: {PacketIndex}", packetIndex);
+            _logger?.LogError("Malformed packet: Received packet with 0's in last byte of packet, index: {PacketIndex}", session.PacketIndex);
             throw new MalformedPacketException("Malformed packet: Received packet with 0's in last byte of packet");
         }
     }
@@ -2099,13 +2276,15 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L3352
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/NetConnection.cpp#L1525
     /// </summary>
-    protected internal virtual void ReceivedPacket(FBitArchive bitReader)
+    protected internal virtual void ReceivedPacket(FBitArchive bitReader) => ReceivedPacket(bitReader, DefaultSession);
+
+    protected internal virtual void ReceivedPacket(FBitArchive bitReader, ReplayParseSession session)
     {
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L5101
         // InternalAck always true!
 
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/NetConnection.cpp#1549
-        InPacketId++;
+        session.InPacketId++;
 
         // We want to be able to read replays that do not support export extentions.
         bool bHasPartialCustomExportsFinalBit = !(bitReader.EngineNetworkVersion < EngineNetworkVersionHistory.CustomExports);
@@ -2123,10 +2302,10 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             // FInBunch
             // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataBunch.cpp#L18
             // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Public/Net/DataBunch.h#L168
-            var bunch = _currentBunch;
+            var bunch = session.CurrentBunch;
 
             var bControl = bitReader.ReadBit();
-            bunch.PacketId = InPacketId;
+            bunch.PacketId = session.InPacketId;
             bunch.bOpen = bControl && bitReader.ReadBit();
             bunch.bClose = bControl && bitReader.ReadBit();
 
@@ -2160,12 +2339,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             if (bunch.bReliable)
             {
                 // We can derive the sequence for 100% reliable connections
-                bunch.ChSequence = InReliable + 1;
+                bunch.ChSequence = session.InReliable + 1;
             }
             else if (bunch.bPartial)
             {
                 // If this is an unreliable partial bunch, we simply use packet sequence since we already have it
-                bunch.ChSequence = InPacketId;
+                bunch.ChSequence = session.InPacketId;
             }
             else
             {
@@ -2213,7 +2392,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             bunch.ChName = chName;
 
             // UChannel* Channel = Channels[Bunch.ChIndex];
-            var channel = Channels[bunch.ChIndex] != null;
+            var channel = session.Channels[bunch.ChIndex] != null;
 
             // If there's an existing channel and the bunch specified it's channel type, make sure they match.
             // Channel && (Bunch.ChName != NAME_None) && (Bunch.ChName != Channel->ChName)
@@ -2237,15 +2416,15 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             if (bitReader.IsError)
             {
-                _logger?.LogWarning("ReceivedPacket: bunch ({bunchDataBits} bits) overflows packet {packetIndex}, aborting packet.", bunchDataBits, packetIndex);
+                _logger?.LogWarning("ReceivedPacket: bunch ({bunchDataBits} bits) overflows packet {packetIndex}, aborting packet.", bunchDataBits, session.PacketIndex);
                 break;
             }
 
-            bunchIndex++;
+            session.BunchIndex++;
 
             if (bunch.bHasPackageMapExports)
             {
-                ReceiveNetGUIDBunch(bunch.Archive);
+                ReceiveNetGUIDBunch(bunch.Archive, session);
             }
 
             // We're on a 100% reliable connection and we are rolling back some data.
@@ -2322,7 +2501,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     ChannelIndex = bunch.ChIndex,
                 };
 
-                Channels[bunch.ChIndex] = newChannel;
+                session.Channels[bunch.ChIndex] = newChannel;
 
                 // Notify the server of the new channel.
                 // if( !Driver->Notify->NotifyAcceptingChannel( Channel ) ) { continue; }
@@ -2331,11 +2510,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             try
             {
                 // Dispatch the raw, unsequenced bunch to the channel
-                ReceivedRawBunch(bunch);
+                ReceivedRawBunch(bunch, session);
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex, "failed ReceivedRawBunch, index: {BunchIndex}", bunchIndex);
+                _logger?.LogError(ex, "failed ReceivedRawBunch, index: {BunchIndex}", session.BunchIndex);
             }
             finally
             {
@@ -2348,7 +2527,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         if (!bitReader.AtEnd())
         {
-            _logger?.LogWarning("Packet {PacketIndex} not fully read...", packetIndex);
+            _logger?.LogWarning("Packet {PacketIndex} not fully read...", session.PacketIndex);
         }
     }
 
@@ -2358,15 +2537,32 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected abstract void OnExportRead(uint channelIndex, INetFieldExportGroup? exportGroup);
 
     /// <summary>
+    /// Receive an <see cref="INetFieldExportGroup"/> after receiving properties for the specified <paramref name="session"/>.
+    /// </summary>
+    protected virtual void OnExportRead(ReplayParseSession session, uint channelIndex, INetFieldExportGroup? exportGroup)
+        => OnExportRead(channelIndex, exportGroup);
+
+    /// <summary>
     /// Receive an <see cref="IExternalData"/> group.
     /// </summary>
     protected abstract void OnExternalDataRead(uint channelIndex, IExternalData? exportGroup);
 
+    /// <summary>
+    /// Receive an <see cref="IExternalData"/> group for the specified <paramref name="session"/>.
+    /// </summary>
+    protected virtual void OnExternalDataRead(ReplayParseSession session, uint channelIndex, IExternalData? exportGroup)
+        => OnExternalDataRead(channelIndex, exportGroup);
 
     /// <summary>
     /// Receive a <see cref="NetDeltaUpdate"/>.
     /// </summary>
     protected abstract void OnNetDeltaRead(uint channelIndex, NetDeltaUpdate update);
+
+    /// <summary>
+    /// Receive a <see cref="NetDeltaUpdate"/> for the specified <paramref name="session"/>.
+    /// </summary>
+    protected virtual void OnNetDeltaRead(ReplayParseSession session, uint channelIndex, NetDeltaUpdate update)
+        => OnNetDeltaRead(channelIndex, update);
 
     /// <summary>
     /// After receiving propteries for this <paramref name="exportGroup"/> indicate wheter it can be ignored for the rest of the replay (on the given channel)
@@ -2384,6 +2580,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     }
 
     /// <summary>
+    /// Notifies when a new actor channel is created for the specified <paramref name="session"/>.
+    /// </summary>
+    protected virtual void OnChannelOpened(ReplayParseSession session, uint channelIndex, NetworkGUID? actor)
+        => OnChannelOpened(channelIndex, actor);
+
+    /// <summary>
     /// Notifies when a channel is closed.
     /// </summary>
     protected virtual void OnChannelClosed(uint channelIndex, NetworkGUID? actor)
@@ -2392,12 +2594,23 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     }
 
     /// <summary>
+    /// Notifies when a channel is closed for the specified <paramref name="session"/>.
+    /// </summary>
+    protected virtual void OnChannelClosed(ReplayParseSession session, uint channelIndex, NetworkGUID? actor)
+        => OnChannelClosed(channelIndex, actor);
+
+    /// <summary>
     /// Chunks can be encrypted with the <see cref="ReplayInfo.EncryptionKey"/>. If the replay is encrypted this method needs to be implemented.
     /// see https://github.com/EpicGames/UnrealEngine/blob/12dbd9877379223a839e59ceb92131a7e400aae5/Engine/Source/Runtime/NetworkReplayStreaming/LocalFileNetworkReplayStreaming/Public/LocalFileNetworkReplayStreaming.h#L475
     /// </summary>
-    protected virtual FArchive DecryptBuffer(FArchive archive, int size)
+    protected virtual FArchive DecryptBuffer(FArchive archive, int size) => DecryptBuffer(archive, size, DefaultSession);
+
+    /// <summary>
+    /// Chunks can be encrypted with the <see cref="ReplayInfo.EncryptionKey"/>. If the replay is encrypted this method needs to be implemented.
+    /// </summary>
+    protected virtual FArchive DecryptBuffer(FArchive archive, int size, ReplayParseSession session)
     {
-        if (!Replay.Info.IsEncrypted)
+        if (!session.Replay.Info.IsEncrypted)
         {
             return archive;
         }
@@ -2410,9 +2623,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Core/Private/Serialization/CompressedChunkInfo.cpp#L9
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Plugins/Runtime/PacketHandlers/CompressionComponents/Oodle/Source/OodleHandlerComponent/Private/OodleArchives.cpp#L21
     /// </summary>
-    protected virtual FArchive Decompress(FArchive archive)
+    protected virtual FArchive Decompress(FArchive archive) => Decompress(archive, DefaultSession);
+
+    /// <summary>
+    /// Decompresses a chunk archive using the provided <paramref name="session"/>.
+    /// </summary>
+    protected virtual FArchive Decompress(FArchive archive, ReplayParseSession session)
     {
-        if (!Replay.Info.IsCompressed)
+        if (!session.Replay.Info.IsCompressed)
         {
             return archive;
         }

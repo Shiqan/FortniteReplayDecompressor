@@ -199,7 +199,34 @@ public class BitReader : FBitArchive
         return (_buffer.Span[byteIdx] & (1 << bit)) != 0;
     }
 
-    public override T[] ReadArray<T>(Func<T> func1) => throw new NotImplementedException();
+    public override T[] ReadArray<T>(Func<T> func1)
+    {
+        ArgumentNullException.ThrowIfNull(func1);
+
+        var count = ReadUInt32();
+        if (IsError || count == 0)
+        {
+            return [];
+        }
+
+        if ((ulong)count > (ulong)GetBitsLeft())
+        {
+            IsError = true;
+            return [];
+        }
+
+        var arr = new T[count];
+        for (var i = 0; i < count; i++)
+        {
+            arr[i] = func1.Invoke();
+            if (IsError)
+            {
+                break;
+            }
+        }
+
+        return arr;
+    }
 
     public override int ReadBitsToInt(int bitCount)
     {
@@ -520,7 +547,12 @@ public class BitReader : FBitArchive
         return inString;
     }
 
-    public override FTransform ReadFTransfrom() => throw new NotImplementedException();
+    public override FTransform ReadFTransfrom() => new()
+    {
+        Rotation = ReadFQuat(),
+        Translation = ReadFVector(),
+        Scale3D = ReadFVector()
+    };
 
     public override string ReadGUID() => ReadBytesToString(16);
 
@@ -658,7 +690,13 @@ public class BitReader : FBitArchive
         return value;
     }
 
-    public override FQuat ReadFQuat() => throw new NotImplementedException();
+    public override FQuat ReadFQuat() => new()
+    {
+        X = ReadSingle(),
+        Y = ReadSingle(),
+        Z = ReadSingle(),
+        W = ReadSingle()
+    };
 
     public override FVector ReadFVector()
     {
@@ -828,7 +866,7 @@ public class BitReader : FBitArchive
         return new FRotator(pitch, yaw, roll);
     }
 
-    public override sbyte ReadSByte() => throw new NotImplementedException();
+    public override sbyte ReadSByte() => (sbyte)ReadByte();
 
     public override float ReadSingle()
     {
@@ -848,7 +886,35 @@ public class BitReader : FBitArchive
         return BinaryPrimitives.ReadSingleLittleEndian(bytes);
     }
 
-    public override (T, U)[] ReadTupleArray<T, U>(Func<T> func1, Func<U> func2) => throw new NotImplementedException();
+    public override (T, U)[] ReadTupleArray<T, U>(Func<T> func1, Func<U> func2)
+    {
+        ArgumentNullException.ThrowIfNull(func1);
+        ArgumentNullException.ThrowIfNull(func2);
+
+        var count = ReadUInt32();
+        if (IsError || count == 0)
+        {
+            return [];
+        }
+
+        if ((ulong)count > (ulong)GetBitsLeft())
+        {
+            IsError = true;
+            return [];
+        }
+
+        var arr = new (T, U)[count];
+        for (var i = 0; i < count; i++)
+        {
+            arr[i] = (func1.Invoke(), func2.Invoke());
+            if (IsError)
+            {
+                break;
+            }
+        }
+
+        return arr;
+    }
 
     public override ushort ReadUInt16()
     {
@@ -886,7 +952,7 @@ public class BitReader : FBitArchive
         return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
     }
 
-    public override bool ReadUInt32AsBoolean() => throw new NotImplementedException();
+    public override bool ReadUInt32AsBoolean() => ReadUInt32() >= 1u;
 
     public override T ReadUInt32AsEnum<T>()
     {

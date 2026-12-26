@@ -344,4 +344,53 @@ public class BitReaderTest
         archive.AppendDataFromChecked(rawData2, rawData2.Length * 8);
         Assert.Equal(rawData.Length * 8 + rawData2.Length * 8, archive.GetBitsLeft());
     }
+
+    [Fact]
+    public void ReadPrimitiveAndTransformMethodsTest()
+    {
+        var sbyteReader = new BitReader([(byte)unchecked((byte)-12)]);
+        Assert.Equal((sbyte)-12, sbyteReader.ReadSByte());
+
+        var boolTrueReader = new BitReader(BitConverter.GetBytes(1u));
+        Assert.True(boolTrueReader.ReadUInt32AsBoolean());
+
+        var boolFalseReader = new BitReader(BitConverter.GetBytes(0u));
+        Assert.False(boolFalseReader.ReadUInt32AsBoolean());
+
+        var transformBytes = new byte[40];
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(0, 4), 1.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(4, 4), 2.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(8, 4), 3.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(12, 4), 4.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(16, 4), 10.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(20, 4), 20.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(24, 4), 30.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(28, 4), 1.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(32, 4), 1.0f);
+        BitConverter.TryWriteBytes(transformBytes.AsSpan(36, 4), 1.0f);
+
+        var transform = new BitReader(transformBytes).ReadFTransfrom();
+        Assert.NotNull(transform.Rotation);
+        Assert.Equal(4.0f, transform.Rotation.W);
+        Assert.Equal(new FVector(10.0, 20.0, 30.0), transform.Translation);
+        Assert.Equal(new FVector(1.0, 1.0, 1.0), transform.Scale3D);
+
+        var arrayBytes = new byte[12];
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(0, 4), 2u);
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(4, 4), 100);
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(8, 4), 200);
+        var arrayReader = new BitReader(arrayBytes);
+        var arr = arrayReader.ReadArray(() => arrayReader.ReadInt32());
+        Assert.Equal([100, 200], arr);
+
+        var tupleBytes = new byte[14];
+        BitConverter.TryWriteBytes(tupleBytes.AsSpan(0, 4), 2u);
+        BitConverter.TryWriteBytes(tupleBytes.AsSpan(4, 4), 7);
+        tupleBytes[8] = 0xAA;
+        BitConverter.TryWriteBytes(tupleBytes.AsSpan(9, 4), 8);
+        tupleBytes[13] = 0xBB;
+        var tupleReader = new BitReader(tupleBytes);
+        var tuples = tupleReader.ReadTupleArray(() => tupleReader.ReadInt32(), () => tupleReader.ReadByte());
+        Assert.Equal([(7, (byte)0xAA), (8, (byte)0xBB)], tuples);
+    }
 }

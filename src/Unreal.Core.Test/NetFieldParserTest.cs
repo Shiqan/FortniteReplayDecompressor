@@ -18,8 +18,14 @@ public class NetFieldGroup1 : INetFieldExportGroup
     [NetFieldExport("VectorField", RepLayoutCmdType.PropertyVector)]
     public FVector? VectorField { get; set; }
 
+    [NetFieldExport("QuatField", RepLayoutCmdType.PropertyQuat)]
+    public FQuat? QuatField { get; set; }
+
     [NetFieldExport("ArrayField", RepLayoutCmdType.DynamicArray)]
     public ItemDefinition[]? ArrayField { get; set; }
+
+    [NetFieldExport("ShortArrayField", RepLayoutCmdType.DynamicArray)]
+    public short[]? ShortArrayField { get; set; }
 }
 
 [NetFieldExportGroup("group2", minimalParseMode: ParseMode.Full)]
@@ -291,5 +297,69 @@ public class NetFieldParserTest
         Assert.False(reader.IsError);
         Assert.NotNull(((NetFieldGroup1)data).ArrayField);
         Assert.Equal(6, ((NetFieldGroup1)data).ArrayField!.Length);
+    }
+
+    [Fact]
+    public void ReadPropertyQuatFieldTest()
+    {
+        // Serialized FQuat with X=0, Y=0, Z=0.5f => W reconstructed to sqrt(0.75)
+        var rawBytes = new byte[12];
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(0, 4), 0.0f);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(4, 4), 0.0f);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(8, 4), 0.5f);
+        var reader = new NetBitReader(rawBytes);
+
+        var export = new NetFieldExport
+        {
+            Handle = 0,
+            Name = "QuatField"
+        };
+
+        var group = new NetFieldExportGroup
+        {
+            PathName = "group1",
+            NetFieldExportsLength = 1,
+            NetFieldExports = [export],
+            PathNameIndex = 1
+        };
+
+        var parser = new NetFieldParser(new NetGuidCache(), ParseMode.Full, typeof(NetFieldParserTest).Assembly);
+        var data = (NetFieldGroup1)parser.CreateType(group.PathName)!;
+
+        Assert.True(parser.ReadField(data, export, export.Handle, group, reader));
+        Assert.True(reader.AtEnd());
+        Assert.False(reader.IsError);
+        Assert.NotNull(data.QuatField);
+        Assert.Equal(0.5f, data.QuatField.Z);
+        Assert.Equal(MathF.Sqrt(0.75f), data.QuatField.W, precision: 5);
+    }
+
+    [Fact]
+    public void ReadPrimitiveShortArrayFieldTest()
+    {
+        // DynamicArray: count=1 (packed 0x02), index=1 -> 0 (packed 0x02), handle=1 -> 0 (packed 0x02), numBits=16 (packed 0x20), value=42 (0x2A, 0x00), handleTerm=0x00, arrayTerm=0x00
+        var rawBytes = new byte[] { 0x02, 0x02, 0x02, 0x20, 0x2A, 0x00, 0x00, 0x00 };
+        var reader = new NetBitReader(rawBytes);
+
+        var export = new NetFieldExport
+        {
+            Handle = 0,
+            Name = "ShortArrayField"
+        };
+
+        var group = new NetFieldExportGroup
+        {
+            PathName = "group1",
+            NetFieldExportsLength = 1,
+            NetFieldExports = [export],
+            PathNameIndex = 1
+        };
+
+        var parser = new NetFieldParser(new NetGuidCache(), ParseMode.Full, typeof(NetFieldParserTest).Assembly);
+        var data = (NetFieldGroup1)parser.CreateType(group.PathName)!;
+
+        Assert.True(parser.ReadField(data, export, export.Handle, group, reader));
+        Assert.False(reader.IsError);
+        Assert.Equal([42], data.ShortArrayField);
     }
 }

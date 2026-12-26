@@ -121,6 +121,16 @@ public sealed class NetBitReader : BitReader
     public void SerializPropertyPlane() => throw new NotImplementedException("SerializPropertyPlane in NetBitReader not implemented");
 
     /// <summary>
+    /// see https://github.com/EpicGames/UnrealEngine/blob/099c2469b494de4752e9d63535767bb9fcc90d16/Engine/Source/Runtime/Core/Private/Math/UnrealMath.cpp#L832
+    /// </summary>
+    public FQuat SerializePropertyQuat()
+    {
+        var quat = new FQuat();
+        quat.Serialize(this);
+        return quat;
+    }
+
+    /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/c920e8b7d7b2d8c7168bebd63b4cd32cba422d49/Engine/Source/Runtime/Engine/Classes/Engine/NetSerialization.h#L1821
     /// </summary>
     public float ReadFixedCompressedFloat(int maxValue, int numBits)

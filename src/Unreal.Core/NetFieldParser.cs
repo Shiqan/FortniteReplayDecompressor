@@ -314,6 +314,9 @@ public sealed class NetFieldParser : INetFieldParser
             case RepLayoutCmdType.PropertyRotator:
                 data = netBitReader.SerializePropertyRotator();
                 break;
+            case RepLayoutCmdType.PropertyQuat:
+                data = netBitReader.SerializePropertyQuat();
+                break;
             case RepLayoutCmdType.PropertyString:
                 data = netBitReader.SerializePropertyString();
                 break;

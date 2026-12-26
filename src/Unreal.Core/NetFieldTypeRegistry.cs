@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Unreal.Core.Attributes;
 using Unreal.Core.Contracts;
+using Unreal.Core.Models;
 using Unreal.Core.Models.Enums;
 
 namespace Unreal.Core;
@@ -202,12 +203,18 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // Type layout for dynamic arrays
         PrimitiveTypeLayout[typeof(bool)] = RepLayoutCmdType.PropertyBool;
         PrimitiveTypeLayout[typeof(byte)] = RepLayoutCmdType.PropertyByte;
+        PrimitiveTypeLayout[typeof(short)] = RepLayoutCmdType.PropertyInt16;
         PrimitiveTypeLayout[typeof(ushort)] = RepLayoutCmdType.PropertyUInt16;
         PrimitiveTypeLayout[typeof(int)] = RepLayoutCmdType.PropertyInt;
         PrimitiveTypeLayout[typeof(uint)] = RepLayoutCmdType.PropertyUInt32;
         PrimitiveTypeLayout[typeof(ulong)] = RepLayoutCmdType.PropertyUInt64;
         PrimitiveTypeLayout[typeof(float)] = RepLayoutCmdType.PropertyFloat;
+        PrimitiveTypeLayout[typeof(double)] = RepLayoutCmdType.PropertyDouble;
         PrimitiveTypeLayout[typeof(string)] = RepLayoutCmdType.PropertyString;
+        PrimitiveTypeLayout[typeof(FVector)] = RepLayoutCmdType.PropertyVector;
+        PrimitiveTypeLayout[typeof(FVector2D)] = RepLayoutCmdType.PropertyVector2D;
+        PrimitiveTypeLayout[typeof(FRotator)] = RepLayoutCmdType.PropertyRotator;
+        PrimitiveTypeLayout[typeof(FRepMovement)] = RepLayoutCmdType.RepMovement;
         PrimitiveTypeLayout[typeof(object)] = RepLayoutCmdType.Ignore;
 
         // Always register built-in Unreal.Core IProperty types so core array/property deserialization works even with narrow type registration.

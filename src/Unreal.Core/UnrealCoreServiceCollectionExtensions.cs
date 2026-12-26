@@ -97,14 +97,8 @@ public static class UnrealCoreServiceCollectionExtensions
     /// <summary>
     /// Scans <paramref name="assemblies"/> and registers all eligible export and property types.
     /// </summary>
-    public static IServiceCollection AddTypesFromAssemblies(this IServiceCollection services, params Assembly[] assemblies)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(assemblies);
-
-        services.Configure<NetFieldRegistryOptions>(options => options.AddTypesFromAssemblies(assemblies));
-        return services;
-    }
+    public static IServiceCollection AddTypesFromAssemblies(this IServiceCollection services, params Assembly[] assemblies) =>
+        services.AddTypesFromAssemblies((IEnumerable<Assembly>)assemblies);
 
     /// <summary>
     /// Scans <paramref name="assemblies"/> and registers all eligible export and property types.
@@ -114,7 +108,13 @@ public static class UnrealCoreServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(assemblies);
 
-        services.Configure<NetFieldRegistryOptions>(options => options.AddTypesFromAssemblies(assemblies));
+        var snapshot = assemblies.ToArray();
+        foreach (var assembly in snapshot)
+        {
+            ArgumentNullException.ThrowIfNull(assembly, nameof(assemblies));
+        }
+
+        services.Configure<NetFieldRegistryOptions>(options => options.AddTypesFromAssemblies(snapshot));
         return services;
     }
 
@@ -132,23 +132,42 @@ public static class UnrealCoreServiceCollectionExtensions
     /// <summary>
     /// Excludes <typeparamref name="T"/> from net-field parsing.
     /// </summary>
-    public static IServiceCollection IgnoreExportGroup<T>(this IServiceCollection services) where T : INetFieldExportGroup
+    public static IServiceCollection IgnoreExportGroup<T>(this IServiceCollection services) where T : INetFieldExportGroup =>
+        services.IgnoreExportGroup(typeof(T));
+
+    /// <summary>
+    /// Excludes <paramref name="type"/> from net-field parsing.
+    /// </summary>
+    public static IServiceCollection IgnoreExportGroup(this IServiceCollection services, Type type)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ReplayReaderOptions.ValidateIgnoredExportGroup(type);
 
-        services.Configure<ReplayReaderOptions>(static options => options.IgnoreExportGroup<T>());
+        services.Configure<ReplayReaderOptions>(options => options.IgnoreExportGroup(type));
         return services;
     }
 
     /// <summary>
     /// Excludes the specified export group <paramref name="types"/> from net-field parsing.
     /// </summary>
-    public static IServiceCollection IgnoreExportGroups(this IServiceCollection services, params Type[] types)
+    public static IServiceCollection IgnoreExportGroups(this IServiceCollection services, params Type[] types) =>
+        services.IgnoreExportGroups((IEnumerable<Type>)types);
+
+    /// <summary>
+    /// Excludes the specified export group <paramref name="types"/> from net-field parsing.
+    /// </summary>
+    public static IServiceCollection IgnoreExportGroups(this IServiceCollection services, IEnumerable<Type> types)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(types);
 
-        services.Configure<ReplayReaderOptions>(options => options.IgnoreExportGroups(types));
+        var snapshot = types.ToArray();
+        foreach (var type in snapshot)
+        {
+            ReplayReaderOptions.ValidateIgnoredExportGroup(type, nameof(types));
+        }
+
+        services.Configure<ReplayReaderOptions>(options => options.IgnoreExportGroups(snapshot));
         return services;
     }
 }

@@ -85,9 +85,9 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
         UpdateTeamData();
         replay.GameData = _gameData;
         replay.MapData = _mapData;
-        replay.KillFeed = _killFeed;
-        replay.TeamData = _teams.Values;
-        replay.PlayerData = _players.Values;
+        replay.KillFeed = _killFeed.ToArray();
+        replay.TeamData = _teams.Values.ToArray();
+        replay.PlayerData = _players.Values.ToArray();
         return replay;
     }
 

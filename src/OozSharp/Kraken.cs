@@ -41,6 +41,11 @@ public sealed unsafe class Kraken : IKrakenDecompressor
             return ReadOnlyMemory<byte>.Empty;
         }
 
+        if (compressedInput.IsEmpty)
+        {
+            throw new DecoderException("Compressed input cannot be empty when uncompressedSize is greater than zero.");
+        }
+
         using var decoder = new KrakenDecoder();
 
         var decompressedBuffer = new byte[uncompressedSize];
@@ -79,6 +84,11 @@ public sealed unsafe class Kraken : IKrakenDecompressor
         var sourceEnd = source + sourceBytesleft;
         if ((destinationOffset & 0x3FFFF) == 0 || decoder.Header is null)
         {
+            if (sourceEnd - source < 2)
+            {
+                throw new DecoderException($"DecodeStep: truncated header ({sourceEnd - source} bytes remaining).");
+            }
+
             decoder.Header = new KrakenHeader(source);
 
             source += 2;

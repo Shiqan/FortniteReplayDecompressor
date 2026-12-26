@@ -22,7 +22,15 @@ public sealed class AesReplayDecryptor : IReplayDecryptor
         }
 
         using var aes = Aes.Create();
-        aes.Key = key.ToArray();
-        return aes.DecryptEcb(encryptedBytes, PaddingMode.PKCS7);
+        var keyBuffer = key.ToArray();
+        try
+        {
+            aes.Key = keyBuffer;
+            return aes.DecryptEcb(encryptedBytes, PaddingMode.PKCS7);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(keyBuffer);
+        }
     }
 }

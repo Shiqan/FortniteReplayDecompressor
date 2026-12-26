@@ -139,6 +139,32 @@ public class UnrealCoreServiceCollectionExtensionsTest
         Assert.Contains(typeof(NetFieldGroup2), readerOptions.IgnoredExportGroups);
     }
 
+    [Fact]
+    public void IgnoreExportGroup_RejectsUnsupportedTypeWithClearArgumentException()
+    {
+        var services = new ServiceCollection();
+        services.AddUnrealCore();
+
+        var exception = Assert.Throws<ArgumentException>(() => services.IgnoreExportGroup(typeof(string)));
+        Assert.Contains(nameof(INetFieldExportGroup), exception.Message);
+    }
+
+    [Fact]
+    public void IgnoreExportGroupsEnumerable_ExcludesAllProvidedTypes()
+    {
+        var services = new ServiceCollection();
+        services
+            .AddUnrealCore(options => options.ParseMode = ParseMode.Full)
+            .AddTypesFromAssemblyContaining<NetFieldParserTest>()
+            .IgnoreExportGroups((IEnumerable<Type>)[typeof(NetFieldGroup1), typeof(NetFieldGroup2)]);
+
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<INetFieldTypeRegistry>();
+
+        Assert.False(registry.WillReadType("group1"));
+        Assert.False(registry.WillReadType("group2"));
+    }
+
     [NetFieldExportGroupPrefix("/Script/Test/Prefix_", minimalParseMode: ParseMode.Normal)]
     private sealed class TestPrefixGroup : INetFieldExportGroup
     {

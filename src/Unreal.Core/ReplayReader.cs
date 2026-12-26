@@ -137,12 +137,17 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         Replay = new T();
 
-        ReadReplayInfo(archive);
-        ReadReplayChunks(archive);
+        try
+        {
+            ReadReplayInfo(archive);
+            ReadReplayChunks(archive);
 
-        Cleanup();
-
-        return Replay;
+            return Replay;
+        }
+        finally
+        {
+            Cleanup();
+        }
     }
 
     /// <summary>
@@ -161,6 +166,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         bunchIndex = 0;
         InPacketId = 0;
         PartialBunch = null;
+        CurrentTimeSeconds = 0;
 
         _netGuidCache.Cleanup();
     }

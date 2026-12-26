@@ -73,8 +73,19 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
         var reader = provider.GetRequiredService<IFortniteReplayReader>();
 
         var syncReplay = reader.ReadReplay(replayPath!);
+        var expectedPlayers = syncReplay.PlayerData.Count;
+        var expectedTeams = syncReplay.TeamData.Count;
+        var expectedKillFeed = syncReplay.KillFeed.Count;
+        var expectedEliminations = syncReplay.Eliminations.Count;
+
         var asyncReplay = await reader.ReadReplayAsync(replayPath!);
         var bytesReplay = reader.ReadReplay(await File.ReadAllBytesAsync(replayPath!));
+
+        // Earlier replay instances must retain snapshotted collections after reusing the same reader.
+        Assert.Equal(expectedPlayers, syncReplay.PlayerData.Count);
+        Assert.Equal(expectedTeams, syncReplay.TeamData.Count);
+        Assert.Equal(expectedKillFeed, syncReplay.KillFeed.Count);
+        Assert.Equal(expectedEliminations, syncReplay.Eliminations.Count);
 
         Assert.NotEmpty(syncReplay.PlayerData);
         Assert.NotEmpty(syncReplay.Eliminations);

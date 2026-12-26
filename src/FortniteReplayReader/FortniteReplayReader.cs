@@ -78,6 +78,9 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         get => _branch;
         set
         {
+            Major = 0;
+            Minor = 0;
+
             if (value is not null)
             {
                 var result = BranchRegex().Match(value);
@@ -136,10 +139,19 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
 
         if (stream is MemoryStream existingMemoryStream && existingMemoryStream.TryGetBuffer(out ArraySegment<byte> buffer))
         {
-            return ReadReplay(buffer.AsMemory((int)existingMemoryStream.Position, (int)(existingMemoryStream.Length - existingMemoryStream.Position)));
+            var position = (int)existingMemoryStream.Position;
+            if (position >= existingMemoryStream.Length)
+            {
+                return ReadReplay(ReadOnlyMemory<byte>.Empty);
+            }
+
+            return ReadReplay(buffer.AsMemory(position, (int)(existingMemoryStream.Length - position)));
         }
 
-        using var bufferStream = new MemoryStream();
+        var initialCapacity = stream.CanSeek
+            ? (int)Math.Clamp(stream.Length - stream.Position, 0, int.MaxValue)
+            : 0;
+        using var bufferStream = initialCapacity > 0 ? new MemoryStream(initialCapacity) : new MemoryStream();
         await stream.CopyToAsync(bufferStream, cancellationToken).ConfigureAwait(false);
 
         return ReadReplay(bufferStream.TryGetBuffer(out ArraySegment<byte> copied)
@@ -151,9 +163,18 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         ArgumentNullException.ThrowIfNull(archive);
 
+        Branch = null;
         _builder.Reset();
-        base.ReadReplay(archive);
-        return _builder.Build(Replay);
+
+        try
+        {
+            base.ReadReplay(archive);
+            return _builder.Build(Replay);
+        }
+        finally
+        {
+            _builder.Reset();
+        }
     }
 
     internal void SetReplayForTest(FortniteReplay replay) => Replay = replay;

@@ -21,9 +21,16 @@ public sealed class ReplayReaderOptions
     /// <summary>
     /// Excludes <typeparamref name="T"/> from net-field parsing.
     /// </summary>
-    public ReplayReaderOptions IgnoreExportGroup<T>() where T : INetFieldExportGroup
+    public ReplayReaderOptions IgnoreExportGroup<T>() where T : INetFieldExportGroup =>
+        IgnoreExportGroup(typeof(T));
+
+    /// <summary>
+    /// Excludes <paramref name="type"/> from net-field parsing.
+    /// </summary>
+    public ReplayReaderOptions IgnoreExportGroup(Type type)
     {
-        IgnoredExportGroups.Add(typeof(T));
+        ValidateIgnoredExportGroup(type);
+        IgnoredExportGroups.Add(type);
         return this;
     }
 
@@ -42,10 +49,22 @@ public sealed class ReplayReaderOptions
 
         foreach (var type in types)
         {
-            ArgumentNullException.ThrowIfNull(type);
+            ValidateIgnoredExportGroup(type, nameof(types));
             IgnoredExportGroups.Add(type);
         }
 
         return this;
+    }
+
+    internal static void ValidateIgnoredExportGroup(Type type, string paramName = "type")
+    {
+        ArgumentNullException.ThrowIfNull(type, paramName);
+
+        if (!typeof(INetFieldExportGroup).IsAssignableFrom(type))
+        {
+            throw new ArgumentException(
+                $"Type '{type.FullName}' must implement {nameof(INetFieldExportGroup)} to be ignored.",
+                paramName);
+        }
     }
 }

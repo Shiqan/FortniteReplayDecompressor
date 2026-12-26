@@ -392,5 +392,14 @@ public class BitReaderTest
         var tupleReader = new BitReader(tupleBytes);
         var tuples = tupleReader.ReadTupleArray(() => tupleReader.ReadInt32(), () => tupleReader.ReadByte());
         Assert.Equal([(7, (byte)0xAA), (8, (byte)0xBB)], tuples);
+
+        // Corrupt element count larger than remaining bits must set IsError without attempting a huge allocation.
+        var corruptArrayReader = new BitReader(BitConverter.GetBytes(uint.MaxValue));
+        Assert.Empty(corruptArrayReader.ReadArray(() => corruptArrayReader.ReadByte()));
+        Assert.True(corruptArrayReader.IsError);
+
+        var corruptTupleReader = new BitReader(BitConverter.GetBytes(uint.MaxValue));
+        Assert.Empty(corruptTupleReader.ReadTupleArray(() => corruptTupleReader.ReadByte(), () => corruptTupleReader.ReadByte()));
+        Assert.True(corruptTupleReader.IsError);
     }
 }

@@ -11,6 +11,7 @@ public unsafe class HeaderTest
     [InlineData(new byte[] { 0x8C, 0x0B }, (uint)DecoderTypes.BitKnit)]
     public void KrakenHeaderTest(byte[] rawData, uint expectedDecoderType)
     {
+        Assert.NotEmpty(rawData);
         fixed (byte* source = rawData)
         {
             var header = new KrakenHeader(source);
@@ -26,6 +27,7 @@ public unsafe class HeaderTest
     [InlineData(new byte[] { 0x8D, 0x0A }, "Failed to decode header. (source[0] & 0xF) != 0xC")]
     public void KrakenHeaderThrowsTest(byte[] rawData, string message)
     {
+        Assert.NotEmpty(rawData);
         fixed (byte* source = rawData)
         {
             var local = source;

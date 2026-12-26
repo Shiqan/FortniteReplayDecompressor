@@ -41,8 +41,7 @@ public class EventTest
     })]
     public void ReadEventTest(byte[] rawData)
     {
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = new Unreal.Core.BinaryReader(rawData);
         var reader = new MockReplayReader();
         reader.SetReplay(new FortniteReplay()
         {
@@ -71,8 +70,7 @@ public class EventTest
             0x65, 0x72, 0x73, 0x69, 0x6F, 0x6E, 0x65, 0x64, 0x45, 0x76, 0x65, 0x6E, 0x74,
             0x00, 0x66, 0xD3, 0x13, 0x00, 0x66, 0xD3, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00
         };
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream)
+        using var archive = new Unreal.Core.BinaryReader(rawData)
         {
             EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_JITTER_IN_HEADER
         };

@@ -14,8 +14,7 @@ public class AthenaTeamStatsTest
     }, 2u, 99u)]
     public void ParseAthenaTeamStatsTest(byte[] rawData, uint position, uint totalPlayers)
     {
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = new Unreal.Core.BinaryReader(rawData);
         var reader = new ReplayReader();
         var result = reader.ParseTeamStats(archive, new EventInfo());
 

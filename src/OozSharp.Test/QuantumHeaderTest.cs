@@ -12,6 +12,7 @@ public unsafe class QuantumHeaderTest
     [InlineData(new byte[] { 0x01, 0xDA, 0xDE, 0x01, 0xDA, 0xDE }, true, 121567u, 121566u, 6)]
     public void KrakenQuantumHeaderTest(byte[] rawData, bool useChecksums, uint compressedSize, uint checksum, int read)
     {
+        Assert.NotEmpty(rawData);
         fixed (byte* source = rawData)
         {
             var header = new KrakenQuantumHeader(source, useChecksums, out var bytesRead);
@@ -24,9 +25,10 @@ public unsafe class QuantumHeaderTest
     }
 
     [Theory]
-    [InlineData(new byte[] { 0x03, 0xFF, 0xFF }, 393294, "Failed to parse KrakenQuantumHeader")]
-    public void KrakenQuantumHeaderThrowsTest(byte[] rawData, int decompressedSize, string message)
+    [InlineData(new byte[] { 0x03, 0xFF, 0xFF }, "Failed to parse KrakenQuantumHeader")]
+    public void KrakenQuantumHeaderThrowsTest(byte[] rawData, string message)
     {
+        Assert.NotEmpty(rawData);
         fixed (byte* source = rawData)
         {
             var local = source;

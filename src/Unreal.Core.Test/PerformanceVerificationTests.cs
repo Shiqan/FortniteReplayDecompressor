@@ -167,6 +167,15 @@ public class PerformanceVerificationTests
             Assert.Equal($"Group_{i}", group.PathName);
         }
 
+        // Warmup hot direct-lookup loop so Tiered JIT/OSR compiles before measuring allocations.
+        for (int r = 0; r < 100; r++)
+        {
+            for (uint i = 0; i < 100; i++)
+            {
+                _ = cache.GetNetFieldExportGroupFromIndex(i);
+            }
+        }
+
         var allocBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int r = 0; r < 500; r++)
         {

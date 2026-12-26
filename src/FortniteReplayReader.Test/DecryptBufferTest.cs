@@ -22,7 +22,7 @@ public class DecryptBufferTest
             0xE7, 0xBF, 0x1E, 0x13, 0xE3, 0x62, 0xB4, 0x44
         };
 
-        using var archive = new Unreal.Core.BinaryReader(new MemoryStream(rawData))
+        using var archive = new Unreal.Core.BinaryReader(rawData)
         {
             EngineNetworkVersion = Unreal.Core.Models.Enums.EngineNetworkVersionHistory.HISTORY_REPLAY_DORMANCY,
         };

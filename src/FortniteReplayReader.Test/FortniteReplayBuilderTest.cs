@@ -177,18 +177,26 @@ public class FortniteReplayBuilderTest
         Assert.Equal(manager.WorldGridTotalSize, replay.MapData.WorldGridTotalSize);
     }
 
+    private static FortPlayerState CreatePlayerState(
+        int id = 1,
+        string uniqueId = "abc-123",
+        int teamIndex = 1,
+        string heroName = "bandolier",
+        bool isBot = false,
+        string botUniqueId = "") => new()
+    {
+        PlayerID = id,
+        UniqueId = uniqueId,
+        BotUniqueId = botUniqueId,
+        bIsABot = isBot,
+        TeamIndex = teamIndex,
+        HeroType = new ItemDefinition { Name = heroName }
+    };
+
     [Fact]
     public void PlayerStateTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
+        var state = CreatePlayerState();
         builder.UpdatePlayerState(1, state);
         builder.Build(replay);
         Assert.Equal(1, replay.PlayerData.First().Id);
@@ -206,17 +214,8 @@ public class FortniteReplayBuilderTest
 
         builder.UpdateGameState(gameState);
 
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
         builder.AddActorChannel(1, 1);
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState());
         builder.Build(replay);
 
         Assert.Contains(replay.PlayerData, i => i.IsReplayOwner);
@@ -225,15 +224,7 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerStateHandlesBotsTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "",
-            BotUniqueId = "NotABot",
-            bIsABot = true,
-            TeamIndex = 2,
-            HeroType = new ItemDefinition() { Name = "default" }
-        };
+        var state = CreatePlayerState(uniqueId: "", teamIndex: 2, heroName: "default", isBot: true, botUniqueId: "NotABot");
         builder.UpdatePlayerState(1, state);
         builder.Build(replay);
         Assert.Equal(1, replay.PlayerData.First().Id);
@@ -257,17 +248,9 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerStateUpdatesTotalKillsTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            KillScore = 1,
-            TeamKillScore = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
+        var state = CreatePlayerState();
+        state.KillScore = 1;
+        state.TeamKillScore = 1;
         builder.UpdatePlayerState(1, state);
         builder.Build(replay);
 
@@ -289,19 +272,10 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerStateUpdateKillFeedTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState());
         builder.Build(replay);
 
-        state = new FortPlayerState()
+        var state = new FortPlayerState()
         {
             DeathCause = 1
         };
@@ -314,16 +288,7 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerPawnTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState());
         builder.AddActorChannel(1, 100);
 
         var pawn = new PlayerPawn()
@@ -340,16 +305,7 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerPawnDontAddWhenMissingPlayerStateTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState());
         builder.AddActorChannel(1, 100);
 
         var pawn = new PlayerPawn()
@@ -365,16 +321,7 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerPawnDontAddWhenMissingChannelTest()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState());
 
         var pawn = new PlayerPawn()
         {
@@ -390,16 +337,7 @@ public class FortniteReplayBuilderTest
     [Fact]
     public void PlayerPawnUpdatesStateChannel()
     {
-        var state = new FortPlayerState()
-        {
-            PlayerID = 1,
-            UniqueId = "abc-123",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(1, state);
+        builder.UpdatePlayerState(1, CreatePlayerState(id: 1, uniqueId: "abc-123"));
         builder.AddActorChannel(1, 100);
 
         var pawn = new PlayerPawn()
@@ -409,16 +347,7 @@ public class FortniteReplayBuilderTest
         };
         builder.UpdatePlayerPawn(2, pawn);
 
-        var state2 = new FortPlayerState()
-        {
-            PlayerID = 2,
-            UniqueId = "123-abc",
-            BotUniqueId = "",
-            bIsABot = false,
-            TeamIndex = 1,
-            HeroType = new ItemDefinition() { Name = "bandolier" }
-        };
-        builder.UpdatePlayerState(3, state2);
+        builder.UpdatePlayerState(3, CreatePlayerState(id: 2, uniqueId: "123-abc"));
         builder.AddActorChannel(3, 101);
         var pawn2 = new PlayerPawn()
         {
@@ -480,5 +409,141 @@ public class FortniteReplayBuilderTest
         Assert.Contains(5, replay.TeamData.First(i => i.TeamIndex == 3).PlayerIds);
         Assert.Equal(6, replay.TeamData.First(i => i.TeamIndex == 3).PartyOwnerId);
         Assert.Equal(1, replay.TeamData.First(i => i.TeamIndex == 1).Placement);
+    }
+
+    [Fact]
+    public void QueuedPlayerPawnReplaysWhenPlayerStateArrivesEvenIfChannelOpenedFirst()
+    {
+        builder.AddActorChannel(1, 100);
+        builder.UpdatePlayerPawn(2, new PlayerPawn
+        {
+            PlayerState = 100,
+            Pickaxe = new ItemDefinition { Name = "reaper" },
+            ReplicatedMovement = new FRepMovement { Location = new FVector(1, 2, 3) }
+        });
+
+        builder.UpdatePlayerState(1, CreatePlayerState());
+        builder.Build(replay);
+
+        var player = Assert.Single(replay.PlayerData);
+        Assert.Equal("reaper", player.Cosmetics.Pickaxe);
+        Assert.Single(player.Locations);
+    }
+
+    [Fact]
+    public void SpectatorPlayerPawnIsIgnoredSafely()
+    {
+        builder.AddActorChannel(1, 100);
+        builder.UpdatePlayerState(1, new FortPlayerState { PlayerID = 1, bOnlySpectator = true });
+
+        var exception = Record.Exception(() =>
+            builder.UpdatePlayerPawn(2, new PlayerPawn { PlayerState = 100, Pickaxe = new ItemDefinition { Name = "reaper" } }));
+
+        Assert.Null(exception);
+        builder.Build(replay);
+        Assert.Empty(replay.PlayerData);
+    }
+
+    [Fact]
+    public void UpdateGameStateMarksPreviouslyAddedReplayOwner()
+    {
+        builder.AddActorChannel(1, 555);
+        builder.UpdatePlayerState(1, CreatePlayerState());
+        builder.UpdateGameState(new GameState { RecorderPlayerState = new ActorGuid { Value = 555 } });
+        builder.Build(replay);
+
+        var player = Assert.Single(replay.PlayerData);
+        Assert.True(player.IsReplayOwner);
+    }
+
+    [Fact]
+    public void UpdateKillFeedResolvesFinisherAndDeathMetadata()
+    {
+        builder.AddActorChannel(1, 100);
+        builder.UpdatePlayerState(1, CreatePlayerState(id: 1, uniqueId: "victim"));
+
+        builder.AddActorChannel(2, 200);
+        builder.UpdatePlayerState(2, CreatePlayerState(id: 2, uniqueId: "killer"));
+
+        builder.UpdatePlayerState(1, new FortPlayerState
+        {
+            bDBNO = true,
+            FinisherOrDowner = 200,
+            Distance = 42.5f,
+            DeathCause = 3,
+            DeathTags = CreateTags("Eliminated.Shotgun")
+        });
+
+        builder.Build(replay);
+
+        var entry = Assert.Single(replay.KillFeed);
+        Assert.Equal(1, entry.PlayerId);
+        Assert.Equal(2, entry.FinisherOrDowner);
+        Assert.Equal("killer", entry.FinisherOrDownerName);
+        Assert.True(entry.IsDowned);
+        Assert.Equal(42.5f, entry.Distance);
+        Assert.NotNull(entry.DeathTags);
+    }
+
+    [Fact]
+    public void UpdateInventoryAndWeaponAndRebootVanAndDropBranchesWork()
+    {
+        builder.AddActorChannel(1, 100);
+        builder.UpdatePlayerState(1, CreatePlayerState(id: 1, uniqueId: "player1"));
+        builder.AddActorChannel(2, 200);
+        builder.UpdatePlayerPawn(2, new PlayerPawn { PlayerState = 100 });
+
+        // Inventory without ReplayPawn is ignored
+        builder.UpdateInventory(10, new FortInventory());
+        builder.UpdateInventory(10, new FortInventory { ReplayPawn = 200 });
+        builder.UpdateInventory(10, new FortInventory
+        {
+            ReplayPawn = 200,
+            A = 1,
+            Count = 5,
+            ItemDefinition = new ItemDefinition { Name = "WID_Assault" }
+        });
+
+        builder.UpdateWeapon(3, new Models.NetFieldExports.Weapons.Minigun
+        {
+            AmmoCount = 30,
+            WeaponLevel = 2,
+            WeaponData = new ItemDefinition { Name = "AssaultRifle" }
+        });
+        builder.RemoveChannel(3);
+
+        builder.UpdateSupplyDrop(5, new Models.NetFieldExports.SupplyDrop());
+        builder.UpdateSupplyDrop(5, new Models.NetFieldExports.SupplyDrop
+        {
+            BalloonPopped = true,
+            bHasSpawnedPickups = true,
+            LandingLocation = new FVector(10, 20, 30)
+        });
+
+        builder.UpdateLlama(6, new SupplyDropLlama());
+        builder.UpdateLlama(6, new SupplyDropLlama { bHasSpawnedPickups = true });
+
+        var van = new SpawnMachineRepData();
+        builder.UpdateRebootVan(7, van);
+        builder.UpdateRebootVan(7, van);
+
+        builder.Build(replay);
+
+        var player = Assert.Single(replay.PlayerData);
+        Assert.Equal(10u, player.InventoryId);
+        Assert.True(replay.MapData.SupplyDrops.Single().BalloonPopped);
+        Assert.True(replay.MapData.SupplyDrops.Single().HasSpawnedPickups);
+        Assert.True(replay.MapData.Llamas.Single().HasSpawnedPickups);
+        Assert.Single(replay.MapData.RebootVans);
+    }
+
+    private static FGameplayTagContainer CreateTags(string tagName)
+    {
+        var tag = new FGameplayTag { TagName = tagName };
+        var container = new FGameplayTagContainer();
+        typeof(FGameplayTagContainer)
+            .GetProperty(nameof(FGameplayTagContainer.Tags))!
+            .SetValue(container, new[] { tag });
+        return container;
     }
 }

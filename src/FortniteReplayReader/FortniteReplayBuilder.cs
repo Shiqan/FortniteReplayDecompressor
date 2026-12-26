@@ -34,7 +34,6 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
 
     private readonly Dictionary<uint, Inventory> _inventories = new();
     private readonly Dictionary<uint, WeaponData> _weapons = new();
-    private readonly Dictionary<uint, WeaponData> _unknownWeapons = new();
 
     private float? _replicatedWorldTimeSeconds = 0;
     private double? _replicatedWorldTimeSecondsDouble = 0;
@@ -57,7 +56,6 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
         _drops.Clear();
         _inventories.Clear();
         _weapons.Clear();
-        _unknownWeapons.Clear();
 
         _replicatedWorldTimeSeconds = 0;
         _replicatedWorldTimeSecondsDouble = 0;
@@ -72,7 +70,6 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
     public void RemoveChannel(uint channelIndex)
     {
         _weapons.Remove(channelIndex);
-        _unknownWeapons.Remove(channelIndex);
     }
 
     /// <summary>
@@ -336,9 +333,15 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
         {
             // Update _pawnChannelToStateChannel everytime we receive a PlayerState value for a given channel
             var actorId = pawn.PlayerState.Value;
-            if (_actorToChannel.TryGetValue(actorId, out var stateChannelIndex))
+            if (_actorToChannel.TryGetValue(actorId, out var stateChannelIndex)
+                && _players.TryGetValue(stateChannelIndex, out playerState))
             {
                 _pawnChannelToStateChannel[channelIndex] = stateChannelIndex;
+            }
+            else if (_actorToChannel.TryGetValue(actorId, out stateChannelIndex)
+                && _onlySpectatingPlayers.Contains(stateChannelIndex))
+            {
+                return;
             }
             else
             {
@@ -351,8 +354,6 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
                 playerPawns.Add(new QueuedPlayerPawn(channelIndex, pawn));
                 return;
             }
-
-            playerState = _players[stateChannelIndex];
         }
         else if (!TryGetPlayerDataFromPawn(channelIndex, out playerState))
         {
@@ -463,15 +464,8 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
     {
         if (!_weapons.TryGetValue(channelIndex, out var newWeapon))
         {
-            if (!_unknownWeapons.TryGetValue(channelIndex, out newWeapon))
-            {
-                newWeapon = new WeaponData();
-                _weapons[channelIndex] = newWeapon;
-            }
-            else
-            {
-                _unknownWeapons.Remove(channelIndex);
-            }
+            newWeapon = new WeaponData();
+            _weapons[channelIndex] = newWeapon;
         }
 
         newWeapon.bIsEquippingWeapon ??= weapon.bIsEquippingWeapon;

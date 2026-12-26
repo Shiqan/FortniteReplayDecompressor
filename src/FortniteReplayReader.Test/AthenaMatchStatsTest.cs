@@ -32,8 +32,7 @@ public class TestAthenaMatchStats
             0x00, 0x00, 0x00, 0x00, 0x52, 0x01, 0x00, 0x00, 0x02, 0x04, 0x00, 0x00,
             0x1C, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0xA5, 0x3D, 0x00, 0x00
         };
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = new Unreal.Core.BinaryReader(rawData);
         var reader = new ReplayReader();
         var result = reader.ParseMatchStats(archive, new EventInfo());
 
@@ -69,8 +68,7 @@ public class TestAthenaMatchStats
             0x1B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xEA, 0x14, 0x00, 0x00
         };
 
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = new Unreal.Core.BinaryReader(rawData);
         var reader = new ReplayReader();
         var result = reader.ParseMatchStats(archive, new EventInfo());
 
@@ -105,8 +103,7 @@ public class TestAthenaMatchStats
             0x00, 0x00, 0x00, 0x00, 0x47, 0x03, 0x00, 0x00, 0xF0, 0xA9, 0x00, 0x00,
             0x0F, 0x08, 0x00, 0x00, 0xC6, 0x02, 0x00, 0x00, 0x90, 0xAB, 0x05, 0x00
         };
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = new Unreal.Core.BinaryReader(rawData);
         var reader = new ReplayReader();
         var result = reader.ParseMatchStats(archive, new EventInfo());
 

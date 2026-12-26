@@ -100,4 +100,26 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
         Assert.Equal(syncReplay.PlayerData.Count, bytesReplay.PlayerData.Count);
         Assert.Equal(syncReplay.Eliminations.Count, bytesReplay.Eliminations.Count);
     }
+
+    [Fact]
+    public async Task ReadReplay_ValidatesArgumentsAndCancellationCleanly()
+    {
+        var services = new ServiceCollection();
+        services.AddFortniteReplayReader();
+
+        using var provider = services.BuildServiceProvider();
+        var reader = provider.GetRequiredService<IFortniteReplayReader>();
+
+        Assert.Throws<ArgumentNullException>(() => reader.ReadReplay((string)null!));
+        Assert.Throws<ArgumentException>(() => reader.ReadReplay(" "));
+        Assert.Throws<ArgumentNullException>(() => reader.ReadReplay((Stream)null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => reader.ReadReplayAsync((string)null!));
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.ReadReplayAsync(" "));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => reader.ReadReplayAsync((Stream)null!));
+
+        using var cancelledCts = new CancellationTokenSource();
+        await cancelledCts.CancelAsync();
+        using var ms = new MemoryStream([1, 2, 3]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadReplayAsync(ms, cancelledCts.Token));
+    }
 }

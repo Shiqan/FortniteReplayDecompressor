@@ -154,8 +154,7 @@ public class PlayerElimTest
     }, (EngineNetworkVersionHistory)34, "++Fortnite+Release-29.01")]
     public void ParsePlayerElimTest(byte[] rawData, EngineNetworkVersionHistory version, string branch)
     {
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream)
+        using var archive = new Unreal.Core.BinaryReader(rawData)
         {
             EngineNetworkVersion = version
         };
@@ -182,8 +181,7 @@ public class PlayerElimTest
             0x3C, 0xA4, 0x4A, 0xA1, 0x47, 0xE1, 0x92, 0x91, 0xC7, 0x93, 0xF3, 0x82
         };
 
-        using var stream = new MemoryStream(rawData);
-        using var archive = new Unreal.Core.BinaryReader(stream)
+        using var archive = new Unreal.Core.BinaryReader(rawData)
         {
             EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_JITTER_IN_HEADER
         };

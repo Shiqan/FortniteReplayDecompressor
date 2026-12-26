@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using FortniteReplayReader.Contracts;
@@ -27,6 +28,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     private readonly IReplayDecryptor _replayDecryptor;
     private readonly Func<IFortniteReplayBuilder> _builderFactory;
     private readonly IFortniteReplayBuilder? _fallbackBuilder;
+    private readonly bool _canPoolParseSessions;
 
     [GeneratedRegex(@"\+\+Fortnite\+Release\-(?<major>\d+)\.(?<minor>\d*)")]
     private static partial Regex BranchRegex();
@@ -96,6 +98,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
 
         _oodleDecompressor = oodleDecompressor;
         _replayDecryptor = replayDecryptor;
+        _canPoolParseSessions = builderFactory is null;
         _builderFactory = builderFactory ?? (static () => new FortniteReplayBuilder());
     }
 
@@ -135,8 +138,11 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         _oodleDecompressor = new OodleDecompressor();
         _replayDecryptor = new AesReplayDecryptor();
+        _canPoolParseSessions = true;
         _builderFactory = static () => new FortniteReplayBuilder();
     }
+
+    protected override bool CanPoolParseSessions => _canPoolParseSessions && base.CanPoolParseSessions;
 
     public int Major => DefaultFortniteSession.Major;
     public int Minor => DefaultFortniteSession.Minor;
@@ -189,7 +195,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         ArgumentNullException.ThrowIfNull(stream);
 
-        using var archive = new Unreal.Core.BinaryReader(stream);
+        using var archive = Unreal.Core.BinaryReader.FromStreamPooled(stream);
         return ReadReplay(archive);
     }
 
@@ -503,15 +509,34 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         }
 
         var encryptedBytes = archive.ReadMemory(size);
-        var decrypted = _replayDecryptor.Decrypt(encryptedBytes.Span, session.Replay.Info.EncryptionKey.Span);
-
-        return new Unreal.Core.BinaryReader(decrypted)
+        if (encryptedBytes.IsEmpty)
         {
-            EngineNetworkVersion = archive.EngineNetworkVersion,
-            NetworkVersion = archive.NetworkVersion,
-            ReplayHeaderFlags = archive.ReplayHeaderFlags,
-            ReplayVersion = archive.ReplayVersion
-        };
+            return new Unreal.Core.BinaryReader(ReadOnlyMemory<byte>.Empty)
+            {
+                EngineNetworkVersion = archive.EngineNetworkVersion,
+                NetworkVersion = archive.NetworkVersion,
+                ReplayHeaderFlags = archive.ReplayHeaderFlags,
+                ReplayVersion = archive.ReplayVersion
+            };
+        }
+
+        var rented = ArrayPool<byte>.Shared.Rent(encryptedBytes.Length);
+        try
+        {
+            var written = _replayDecryptor.Decrypt(encryptedBytes.Span, session.Replay.Info.EncryptionKey.Span, rented.AsSpan(0, encryptedBytes.Length));
+            return new Unreal.Core.BinaryReader(rented, written, returnToPool: true)
+            {
+                EngineNetworkVersion = archive.EngineNetworkVersion,
+                NetworkVersion = archive.NetworkVersion,
+                ReplayHeaderFlags = archive.ReplayHeaderFlags,
+                ReplayVersion = archive.ReplayVersion
+            };
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+            throw;
+        }
     }
 
     protected override FArchive Decompress(FArchive archive, ReplayParseSession session)
@@ -526,14 +551,34 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         var compressedBuffer = archive.ReadBytes(compressedSize);
 
         _logger?.LogDebug("Decompressed archive from {CompressedSize} to {DecompressedSize}.", compressedSize, decompressedSize);
-        var output = _oodleDecompressor.DecompressReplayData(compressedBuffer, decompressedSize);
-
-        return new Unreal.Core.BinaryReader(output)
+        if (decompressedSize <= 0)
         {
-            EngineNetworkVersion = archive.EngineNetworkVersion,
-            NetworkVersion = archive.NetworkVersion,
-            ReplayHeaderFlags = archive.ReplayHeaderFlags,
-            ReplayVersion = archive.ReplayVersion
-        };
+            var empty = _oodleDecompressor.DecompressReplayData(compressedBuffer, decompressedSize);
+            return new Unreal.Core.BinaryReader(empty)
+            {
+                EngineNetworkVersion = archive.EngineNetworkVersion,
+                NetworkVersion = archive.NetworkVersion,
+                ReplayHeaderFlags = archive.ReplayHeaderFlags,
+                ReplayVersion = archive.ReplayVersion
+            };
+        }
+
+        var rented = ArrayPool<byte>.Shared.Rent(decompressedSize);
+        try
+        {
+            _oodleDecompressor.DecompressReplayData(compressedBuffer, rented.AsSpan(0, decompressedSize));
+            return new Unreal.Core.BinaryReader(rented, decompressedSize, returnToPool: true)
+            {
+                EngineNetworkVersion = archive.EngineNetworkVersion,
+                NetworkVersion = archive.NetworkVersion,
+                ReplayHeaderFlags = archive.ReplayHeaderFlags,
+                ReplayVersion = archive.ReplayVersion
+            };
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+            throw;
+        }
     }
 }

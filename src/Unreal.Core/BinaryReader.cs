@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -12,6 +13,7 @@ namespace Unreal.Core;
 public sealed class BinaryReader : FArchive
 {
     public ReadOnlyMemory<byte> Bytes;
+    private byte[]? _pooledBuffer;
     private readonly int _length;
     private int _position;
     public override int Position { get => _position; protected set => Seek(value); }
@@ -65,6 +67,61 @@ public sealed class BinaryReader : FArchive
         Bytes = input;
         _length = Bytes.Length;
         _position = 0;
+    }
+
+    public BinaryReader(byte[] pooledBuffer, int length, bool returnToPool)
+    {
+        ArgumentNullException.ThrowIfNull(pooledBuffer);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, pooledBuffer.Length);
+
+        Bytes = pooledBuffer.AsMemory(0, length);
+        _pooledBuffer = returnToPool ? pooledBuffer : null;
+        _length = length;
+        _position = 0;
+    }
+
+    public static BinaryReader FromStreamPooled(Stream input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+
+        if (input.CanSeek)
+        {
+            var remaining = input.Length - input.Position;
+            if (remaining <= 0)
+            {
+                return new BinaryReader(ReadOnlyMemory<byte>.Empty);
+            }
+
+            if (remaining <= int.MaxValue)
+            {
+                var length = (int)remaining;
+                var buffer = ArrayPool<byte>.Shared.Rent(length);
+                try
+                {
+                    input.ReadExactly(buffer, 0, length);
+                    return new BinaryReader(buffer, length, returnToPool: true);
+                }
+                catch
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    throw;
+                }
+            }
+        }
+
+        return new BinaryReader(input);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        var buffer = Interlocked.Exchange(ref _pooledBuffer, null);
+        if (buffer is not null)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        base.Dispose(disposing);
     }
 
     public BinaryReader(ReadOnlySpan<byte> input)

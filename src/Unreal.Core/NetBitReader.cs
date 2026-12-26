@@ -32,6 +32,14 @@ public sealed class NetBitReader : BitReader
     public string SerializePropertyString() => ReadFString();
 
 
+    public FRepMovement SerializeDefaultRepMovement() =>
+        SerializeRepMovement(
+            rotationQuantizationLevel: (NetworkReplayVersion != null
+                && (NetworkReplayVersion.Changelist >= 54618515u
+                    || (NetworkReplayVersion.Branch?.Contains("+Release-41.") ?? false)))
+                ? RotatorQuantization.ShortComponents
+                : RotatorQuantization.ByteComponents);
+
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Classes/Engine/EngineTypes.h#L3074
     /// see https://github.com/EpicGames/UnrealEngine/blob/41caf70e76701a52b935fc1495c7992e41486f86/Engine/Source/Runtime/Engine/Private/Engine/ReplicatedState.cpp#L63

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -61,6 +62,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected readonly INetFieldTypeRegistry? _netFieldTypeRegistry;
     private readonly INetGuidCache? _fallbackGuidCache;
     private readonly INetFieldParser? _fallbackFieldParser;
+    private readonly ConcurrentQueue<ReplayParseSession> _sessionPool = new();
+    private int _pooledSessionCount;
+    private const int MaxPooledSessions = 16;
     private ReplayParseSession? _defaultSession;
 
     /// <summary>
@@ -188,6 +192,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             NetGuidCache.Cleanup();
         }
 
+        internal void ResetForReuse()
+        {
+            Replay = new();
+            (NetFieldParser as NetFieldParser)?.Reset();
+            Reset();
+        }
+
         protected internal virtual void Complete()
         {
             if (_returnsPooledArrays)
@@ -252,6 +263,8 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         _fallbackFieldParser = netFieldParser;
     }
 
+    protected virtual bool CanPoolParseSessions => _netFieldTypeRegistry is not null;
+
     /// <summary>
     /// Creates an isolated <see cref="ReplayParseSession"/> for a single <see cref="ReadReplay(FArchive)"/> invocation.
     /// </summary>
@@ -259,6 +272,34 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         var (guidCache, fieldParser) = CreateSessionServices();
         return new ReplayParseSession(guidCache, fieldParser, rentPooledArrays: true);
+    }
+
+    private ReplayParseSession AcquireParseSession()
+    {
+        if (CanPoolParseSessions && _sessionPool.TryDequeue(out var pooledSession))
+        {
+            Interlocked.Decrement(ref _pooledSessionCount);
+            return pooledSession;
+        }
+
+        return CreateParseSession();
+    }
+
+    private void ReleaseParseSession(ReplayParseSession session)
+    {
+        if (CanPoolParseSessions && Volatile.Read(ref _pooledSessionCount) < MaxPooledSessions)
+        {
+            session.ResetForReuse();
+            if (Interlocked.Increment(ref _pooledSessionCount) <= MaxPooledSessions)
+            {
+                _sessionPool.Enqueue(session);
+                return;
+            }
+
+            Interlocked.Decrement(ref _pooledSessionCount);
+        }
+
+        session.Complete();
     }
 
     /// <summary>
@@ -300,7 +341,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         ArgumentNullException.ThrowIfNull(archive);
 
-        var session = CreateParseSession();
+        var session = AcquireParseSession();
 
         try
         {
@@ -311,7 +352,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
         finally
         {
-            session.Complete();
+            ReleaseParseSession(session);
         }
     }
 
@@ -338,7 +379,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return ReadReplay(memoryArchive);
         }
 
-        var session = CreateParseSession();
+        var session = AcquireParseSession();
 
         try
         {
@@ -348,7 +389,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
         finally
         {
-            session.Complete();
+            ReleaseParseSession(session);
         }
     }
 
@@ -1293,9 +1334,10 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             _logger?.LogDebug("External data found for netguid {NetGuid}, bits: {NumBits}", netGuid, externalDataNumBits);
 
+            var externalBytes = (int)((externalDataNumBits + 7) >> 3);
             session.NetGuidCache.ExternalData[netGuid] = new ExternalData()
             {
-                Archive = new BinaryReader(archive.ReadMemory((externalDataNumBits + 7) >> 3))
+                Archive = new BinaryReader(archive.ReadBytes(externalBytes).ToArray())
                 {
                     NetworkReplayVersion = archive.NetworkReplayVersion,
                     EngineNetworkVersion = archive.EngineNetworkVersion,
@@ -2374,6 +2416,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     {
         exportGroup = default;
 
+        if (group.GroupId == -2)
+        {
+            return false;
+        }
+
         var channel = session.Channels[channelIndex];
         if (channel is null)
         {
@@ -2381,29 +2428,38 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        if (channel.IsIgnoringGroup(group.PathName))
+        var isFirstLookup = group.GroupId == -1;
+        if (isFirstLookup && channel.IsIgnoringGroup(group.PathName))
         {
             _logger?.LogInformation("Ignoring channel for type {GroupPath}", group.PathName);
             return false;
         }
 
-        if (!session.NetFieldParser.WillReadType(group.PathName))
+        exportGroup = session.NetFieldParser.CreateType(group);
+        if (exportGroup is null)
         {
-            _logger?.LogInformation("Not reading type {GroupPath}", group.PathName);
-            channel.IgnoreGroup(group.PathName);
+            if (isFirstLookup)
+            {
+                _logger?.LogInformation("Not reading type {GroupPath}", group.PathName);
+                channel.IgnoreGroup(group.PathName);
 
 #if DEBUG
-            Debug("not-reading-groups", group.PathName);
-            foreach (var field in group.NetFieldExports)
-            {
-                if (field == null)
+                Debug("not-reading-groups", group.PathName);
+                foreach (var field in group.NetFieldExports)
                 {
-                    continue;
-                }
+                    if (field == null)
+                    {
+                        continue;
+                    }
 
-                Debug("not-reading-groups", $"\t\t{field.Name}");
-            }
+                    Debug("not-reading-groups", $"\t\t{field.Name}");
+                }
 #endif
+            }
+            else
+            {
+                _logger?.LogWarning("Couldnt create export group of type {GroupPath}", group.PathName);
+            }
 
             return false;
         }
@@ -2414,13 +2470,6 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         _logger?.LogDebug("ReceiveProperties: group {GroupPath}", group.PathName);
-        exportGroup = session.NetFieldParser.CreateType(group.PathName);
-
-        if (exportGroup is null)
-        {
-            _logger?.LogWarning("Couldnt create export group of type {GroupPath}", group.PathName);
-            return false;
-        }
 
         var hasdata = false;
 
@@ -2855,7 +2904,10 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
             if (bunch.bPartial)
             {
-                bunch.Archive = new BitReader(bitReader.ReadBits(bunchDataBits), bunchDataBits)
+                var requiredBytes = (bunchDataBits + 7) / 8;
+                var partialBuffer = new byte[requiredBytes];
+                bitReader.ReadBits(partialBuffer, bunchDataBits);
+                bunch.Archive = new BitReader(partialBuffer.AsMemory(), bunchDataBits)
                 {
                     EngineNetworkVersion = bitReader.EngineNetworkVersion,
                     NetworkVersion = bitReader.NetworkVersion,

@@ -38,6 +38,11 @@ public interface INetFieldParser
     INetFieldExportGroup? CreateType(string group);
 
     /// <summary>
+    /// Creates or retrieves the export group model associated with <paramref name="group"/>, caching resolved group metadata on <paramref name="group"/>.
+    /// </summary>
+    INetFieldExportGroup? CreateType(NetFieldExportGroup group);
+
+    /// <summary>
     /// Creates an <see cref="IProperty"/> instance associated with a ClassNetCache RPC property.
     /// </summary>
     IProperty? CreatePropertyType(string group, string propertyName);

@@ -8,7 +8,7 @@ namespace Unreal.Core.Models;
 /// </summary>
 public sealed class UChannel
 {
-    private readonly HashSet<string> _ignore = [];
+    private HashSet<string>? _ignore;
     public ChannelName ChannelName { get; set; }
     public uint ChannelIndex { get; set; }
     public ChannelType ChannelType { get; set; }
@@ -17,14 +17,14 @@ public sealed class UChannel
     /// Add the <paramref name="group"/> to the list of groups to ignore for this channel.
     /// </summary>
     /// <param name="group"></param>
-    public void IgnoreGroup(string group) => _ignore.Add(group);
+    public void IgnoreGroup(string group) => (_ignore ??= []).Add(group);
 
     /// <summary>
     /// Whether or not this <paramref name="group"/> is ignored by this channel.
     /// </summary>
     /// <param name="group"></param>
     /// <returns></returns>
-    public bool IsIgnoringGroup(string group) => _ignore.Contains(group);
+    public bool IsIgnoringGroup(string group) => _ignore is not null && _ignore.Contains(group);
 
     public Actor? Actor { get; set; }
     public uint? ArchetypeId => Actor?.Archetype?.Value;

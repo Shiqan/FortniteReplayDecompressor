@@ -318,6 +318,10 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
                         ? nt2.TypeArguments[0].ToDisplayString(s_typeOfFormat)
                         : null;
 
+                    var (readExpr, readIsReference) = canSet
+                        ? GetReadExpression(prop.Type, repLayoutType, hasRepMovement, locQuant, rotQuant, velQuant)
+                        : (null, false);
+
                     properties.Add(new PropertyModel(
                         PropertyName: prop.Name,
                         PropertyTypeName: prop.Type.ToDisplayString(s_typeOfFormat),
@@ -335,7 +339,9 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
                         DefaultKind: defaultKind,
                         EnumMaxDefault: enumMaxDefault,
                         CanSetDirectly: canSet,
-                        NullableEnumUnderlyingName: nullableEnumUnderlyingName));
+                        NullableEnumUnderlyingName: nullableEnumUnderlyingName,
+                        ReadExpression: readExpr,
+                        ReadIsReference: readIsReference));
                 }
 
                 if (rpcAttr is not null)
@@ -583,6 +589,93 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
         return found;
     }
 
+    private static (string? Expression, bool IsReference) GetReadExpression(
+        ITypeSymbol propertyType,
+        int repLayoutType,
+        bool hasRepMovement,
+        int locQuant,
+        int rotQuant,
+        int velQuant)
+    {
+        var targetType = propertyType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                         propertyType is INamedTypeSymbol nullableSymbol &&
+                         nullableSymbol.TypeArguments.Length == 1
+            ? nullableSymbol.TypeArguments[0]
+            : propertyType;
+
+        var typeName = targetType.ToDisplayString(s_typeOfFormat);
+
+        switch (repLayoutType)
+        {
+            case 3: // PropertyBool
+                return targetType.SpecialType == SpecialType.System_Boolean ? ("reader.SerializePropertyBool()", false) : (null, false);
+            case 21: // PropertyNativeBool
+                return targetType.SpecialType == SpecialType.System_Boolean ? ("reader.SerializePropertyNativeBool()", false) : (null, false);
+            case 4: // PropertyFloat
+                return targetType.SpecialType == SpecialType.System_Single ? ("reader.SerializePropertyFloat()", false) : (null, false);
+            case 94: // PropertyDouble
+                return targetType.SpecialType == SpecialType.System_Double ? ("reader.SerializePropertyDouble()", false) : (null, false);
+            case 5: // PropertyInt
+                return targetType.SpecialType == SpecialType.System_Int32 ? ("reader.ReadInt32()", false) : (null, false);
+            case 96: // PropertyInt16
+                return targetType.SpecialType == SpecialType.System_Int16 ? ("reader.ReadInt16()", false) : (null, false);
+            case 97: // PropertyUInt16
+                return targetType.SpecialType == SpecialType.System_UInt16 ? ("reader.ReadUInt16()", false) : (null, false);
+            case 9: // PropertyUInt32
+                return targetType.SpecialType == SpecialType.System_UInt32 ? ("reader.ReadUInt32()", false) : (null, false);
+            case 8: // PropertyObject
+            case 23: // PropertyWeakObject
+            case 24: // PropertyInterface
+                return targetType.SpecialType == SpecialType.System_UInt32 ? ("reader.SerializePropertyObject()", false) : (null, false);
+            case 20: // PropertyUInt64
+                return targetType.SpecialType == SpecialType.System_UInt64 ? ("reader.ReadUInt64()", false) : (null, false);
+            case 6: // PropertyByte
+                return targetType.SpecialType == SpecialType.System_Byte ? ("reader.ReadByte()", false) : (null, false);
+            case 99: // Enum
+                return targetType.TypeKind == TypeKind.Enum ? ($"({typeName})reader.SerializePropertyEnum()", false) : (null, false);
+            case 15: // RepMovement
+                if (typeName != "global::Unreal.Core.Models.FRepMovement")
+                {
+                    return (null, false);
+                }
+
+                if (hasRepMovement)
+                {
+                    return (
+                        $"reader.SerializeRepMovement((global::Unreal.Core.Models.Enums.VectorQuantization){locQuant}, (global::Unreal.Core.Models.Enums.RotatorQuantization){rotQuant}, (global::Unreal.Core.Models.Enums.VectorQuantization){velQuant})",
+                        false);
+                }
+
+                return ("reader.SerializeDefaultRepMovement()", false);
+            case 7: // PropertyName
+                return targetType.SpecialType == SpecialType.System_String ? ("reader.SerializePropertyName()", true) : (null, false);
+            case 14: // PropertyNetId
+                return targetType.SpecialType == SpecialType.System_String ? ("reader.SerializePropertyNetId()", true) : (null, false);
+            case 19: // PropertyString
+                return targetType.SpecialType == SpecialType.System_String ? ("reader.SerializePropertyString()", true) : (null, false);
+            case 10: // PropertyVector
+                return typeName == "global::Unreal.Core.Models.FVector" ? ("reader.SerializePropertyVector()", true) : (null, false);
+            case 17: // PropertyVector10
+                return typeName == "global::Unreal.Core.Models.FVector" ? ("reader.SerializePropertyVector10()", true) : (null, false);
+            case 13: // PropertyVector100
+                return typeName == "global::Unreal.Core.Models.FVector" ? ("reader.SerializePropertyVector100()", true) : (null, false);
+            case 16: // PropertyVectorNormal
+                return typeName == "global::Unreal.Core.Models.FVector" ? ("reader.SerializePropertyVectorNormal()", true) : (null, false);
+            case 18: // PropertyVectorQ
+                return typeName == "global::Unreal.Core.Models.FVector" ? ("reader.SerializePropertyQuantizedVector((global::Unreal.Core.Models.Enums.VectorQuantization)0)", true) : (null, false);
+            case 11: // PropertyRotator
+                return typeName == "global::Unreal.Core.Models.FRotator" ? ("reader.SerializePropertyRotator()", true) : (null, false);
+            case 95: // PropertyVector2D
+                return typeName == "global::Unreal.Core.Models.FVector2D" ? ("reader.SerializePropertyVector2D()", true) : (null, false);
+            case 98: // PropertyQuat
+                return typeName == "global::Unreal.Core.Models.FQuat" ? ("reader.SerializePropertyQuat()", true) : (null, false);
+            case 12: // PropertyPlane
+                return typeName == "global::Unreal.Core.Models.FPlane" ? ("reader.SerializePropertyPlane()", true) : (null, false);
+            default:
+                return (null, false);
+        }
+    }
+
     private static string EmitSource(string assemblyName, List<TypeModel> types)
     {
         var sanitized = SanitizeIdentifier(assemblyName);
@@ -684,6 +777,25 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
                     {
                         sb.Append("null");
                     }
+                    sb.AppendLine(",");
+
+                    sb.Append("                        readAndSet: ");
+                    if (prop.ReadExpression is not null)
+                    {
+                        sb.Append("static (target, reader) => { var value = ")
+                          .Append(prop.ReadExpression)
+                          .Append("; if (")
+                          .Append(prop.ReadIsReference ? "value is null || " : string.Empty)
+                          .Append("reader.IsError) return false; ((")
+                          .Append(type.TypeName)
+                          .Append(")target).")
+                          .Append(prop.PropertyName)
+                          .Append(" = value; return true; }");
+                    }
+                    else
+                    {
+                        sb.Append("null");
+                    }
                     sb.AppendLine("),");
                 }
                 sb.AppendLine("                ],");
@@ -775,7 +887,9 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
         DefaultValueKind DefaultKind,
         int EnumMaxDefault,
         bool CanSetDirectly,
-        string? NullableEnumUnderlyingName);
+        string? NullableEnumUnderlyingName,
+        string? ReadExpression,
+        bool ReadIsReference);
 
     private sealed record RpcPropertyModel(
         string PropertyName,

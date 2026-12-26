@@ -5,7 +5,7 @@ namespace FortniteReplayReader.Models;
 
 public sealed class PlayerData
 {
-    private readonly List<PlayerMovement> _locations = [];
+    private readonly List<PlayerMovement> _locations = new(64);
 
     public PlayerData(FortPlayerState playerState)
     {

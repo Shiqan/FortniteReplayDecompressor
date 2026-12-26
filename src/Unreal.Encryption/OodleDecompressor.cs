@@ -35,4 +35,8 @@ public sealed class OodleDecompressor : IOodleDecompressor
         ArgumentOutOfRangeException.ThrowIfNegative(uncompressedSize);
         return _kraken.Decompress(buffer, uncompressedSize);
     }
+
+    /// <inheritdoc />
+    public int DecompressReplayData(ReadOnlySpan<byte> buffer, Span<byte> destination) =>
+        _kraken.Decompress(buffer, destination);
 }

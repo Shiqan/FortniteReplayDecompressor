@@ -115,7 +115,8 @@ public sealed class GeneratedNetFieldPropertyMetadata(
     VectorQuantization velocityQuantizationLevel,
     Type? arrayElementType,
     object? defaultValue,
-    Action<INetFieldExportGroup, object?>? setter)
+    Action<INetFieldExportGroup, object?>? setter,
+    Func<INetFieldExportGroup, NetBitReader, bool>? readAndSet = null)
 {
     public string PropertyName { get; } = propertyName;
     public Type PropertyType { get; } = propertyType;
@@ -131,6 +132,7 @@ public sealed class GeneratedNetFieldPropertyMetadata(
     public Type? ArrayElementType { get; } = arrayElementType;
     public object? DefaultValue { get; } = defaultValue;
     public Action<INetFieldExportGroup, object?>? Setter { get; } = setter;
+    public Func<INetFieldExportGroup, NetBitReader, bool>? ReadAndSet { get; } = readAndSet;
 }
 
 /// <summary>

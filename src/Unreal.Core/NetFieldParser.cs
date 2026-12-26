@@ -167,15 +167,56 @@ public sealed class NetFieldParser : INetFieldParser
             return null;
         }
 
-        var cachedEntry = _objects[exportGroup.TypeId];
+        return ResetCachedEntry(_objects[exportGroup.TypeId]);
+    }
 
-        for (var i = 0; i < cachedEntry.ChangedProperties.Count; i++)
+    /// <inheritdoc />
+    public INetFieldExportGroup? CreateType(NetFieldExportGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+
+        if (group.GroupId == -2)
         {
-            var fieldInfo = cachedEntry.ChangedProperties[i];
+            return null;
+        }
+
+        if (group.GroupId == -1)
+        {
+            if (!TryGetGroup(group.PathName, out var resolvedGroup))
+            {
+                group.GroupId = -2;
+                return null;
+            }
+
+            group.GroupId = resolvedGroup.GroupIndex;
+        }
+
+        var exportGroup = _typeRegistry.NetFieldGroups[group.GroupId];
+        return ResetCachedEntry(_objects[exportGroup.TypeId]);
+    }
+
+    internal void Reset()
+    {
+        for (var i = 0; i < _objects.Length; i++)
+        {
+            var cachedEntry = _objects[i];
+            if (cachedEntry is not null && cachedEntry.ChangedProperties.Count > 0)
+            {
+                ResetCachedEntry(cachedEntry);
+            }
+        }
+    }
+
+    private static INetFieldExportGroup ResetCachedEntry(SingleInstanceExport cachedEntry)
+    {
+        var changed = cachedEntry.ChangedProperties;
+        for (var i = 0; i < changed.Count; i++)
+        {
+            var fieldInfo = changed[i];
             fieldInfo.SetMethod(cachedEntry.Instance, fieldInfo.DefaultValue);
         }
 
-        cachedEntry.ChangedProperties.Clear();
+        changed.Clear();
         return cachedEntry.Instance;
     }
 
@@ -247,6 +288,16 @@ public sealed class NetFieldParser : INetFieldParser
         NetBitReader netBitReader,
         bool singleInstance)
     {
+        if (netFieldInfo.ReadAndSet is { } readAndSet)
+        {
+            if (readAndSet(obj, netBitReader) && singleInstance)
+            {
+                _objects[groupInfo.TypeId].ChangedProperties.Add(netFieldInfo);
+            }
+
+            return;
+        }
+
         var data = netFieldInfo.Attribute.Type switch
         {
             RepLayoutCmdType.DynamicArray => ReadArrayField(exportGroup, netFieldInfo, groupInfo, netBitReader),
@@ -256,12 +307,7 @@ public sealed class NetFieldParser : INetFieldParser
                     rotationQuantizationLevel: netFieldInfo.MovementAttribute.RotationQuantizationLevel,
                     velocityQuantizationLevel: netFieldInfo.MovementAttribute.VelocityQuantizationLevel)
                 // TODO: support custom FEngineNetworkCustomVersion::Guid
-                : netBitReader.SerializeRepMovement(
-                    rotationQuantizationLevel: (netBitReader.NetworkReplayVersion != null
-                        && (netBitReader.NetworkReplayVersion.Changelist >= 54618515u
-                            || (netBitReader.NetworkReplayVersion.Branch?.Contains("+Release-41.") ?? false)))
-                        ? RotatorQuantization.ShortComponents
-                        : RotatorQuantization.ByteComponents),
+                : netBitReader.SerializeDefaultRepMovement(),
             _ => ReadDataType(netFieldInfo.Attribute.Type, netBitReader, netFieldInfo.PropertyType),
         };
 

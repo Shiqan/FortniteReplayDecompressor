@@ -41,6 +41,20 @@ public sealed unsafe class Kraken : IKrakenDecompressor
             return ReadOnlyMemory<byte>.Empty;
         }
 
+        var decompressedBuffer = new byte[uncompressedSize];
+        Decompress(compressedInput, decompressedBuffer.AsSpan());
+        return decompressedBuffer;
+    }
+
+    /// <inheritdoc />
+    public int Decompress(ReadOnlySpan<byte> compressedInput, Span<byte> destination)
+    {
+        var uncompressedSize = destination.Length;
+        if (uncompressedSize == 0)
+        {
+            return 0;
+        }
+
         if (compressedInput.IsEmpty)
         {
             throw new DecoderException("Compressed input cannot be empty when uncompressedSize is greater than zero.");
@@ -48,17 +62,15 @@ public sealed unsafe class Kraken : IKrakenDecompressor
 
         using var decoder = new KrakenDecoder();
 
-        var decompressedBuffer = new byte[uncompressedSize];
         var remainingBytes = uncompressedSize;
         var sourceLength = compressedInput.Length;
         var destinationOffset = 0;
 
-        fixed (byte* decompressedBufferPtr = decompressedBuffer)
+        fixed (byte* decompressedBufferPtr = destination)
         fixed (byte* compressedInputPtr = compressedInput)
         fixed (byte* scratchPtr = decoder.Scratch)
         {
             var sourceStart = compressedInputPtr;
-            var decompressBufferStart = decompressedBufferPtr;
 
             while (remainingBytes != 0)
             {
@@ -75,7 +87,7 @@ public sealed unsafe class Kraken : IKrakenDecompressor
             }
         }
 
-        return decompressedBuffer;
+        return uncompressedSize;
     }
 
     private bool DecodeStep(KrakenDecoder decoder, byte* destination, int destinationOffset, int remainingDestinationBytes, byte* source, int sourceBytesleft, byte* scratch)

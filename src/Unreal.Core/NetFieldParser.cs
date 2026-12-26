@@ -309,8 +309,15 @@ public sealed class NetFieldParser : INetFieldParser
             case RepLayoutCmdType.PropertyObject:
                 data = netBitReader.SerializePropertyObject();
                 break;
+            case RepLayoutCmdType.PropertyWeakObject:
+                data = netBitReader.SerializePropertyWeakObject();
+                break;
+            case RepLayoutCmdType.PropertyInterface:
+                data = netBitReader.SerializePropertyInterface();
+                break;
             case RepLayoutCmdType.PropertyPlane:
-                throw new NotImplementedException("Plane RepLayoutCmdType not implemented");
+                data = netBitReader.SerializePropertyPlane();
+                break;
             case RepLayoutCmdType.PropertyRotator:
                 data = netBitReader.SerializePropertyRotator();
                 break;

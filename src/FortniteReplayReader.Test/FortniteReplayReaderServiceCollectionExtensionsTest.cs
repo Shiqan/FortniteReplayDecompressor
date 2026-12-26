@@ -221,4 +221,171 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
         using var ms = new MemoryStream([1, 2, 3]);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadReplayAsync(ms, cancelledCts.Token));
     }
+
+    [Fact]
+    public async Task ReadReplayAsync_NonSeekableStreamingSubclass_MatchesSyncReadReplayAcrossSampleReplays()
+    {
+        string[] replayFiles = ["season11.replay", "season11.31.replay", "season12.replay"];
+        var replayPaths = replayFiles.Select(FindSampleReplayPath).ToArray();
+        Assert.All(replayPaths, Assert.NotNull);
+
+        var services = new ServiceCollection();
+        services.AddFortniteReplayReader(options => options.ParseMode = ParseMode.Minimal);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+
+        var sharedReader = provider.GetRequiredService<IFortniteReplayReader>();
+
+        var baselines = replayPaths
+            .Select(path => new ReplayReader(logger: null, parseMode: ParseMode.Minimal).ReadReplay(path!))
+            .ToArray();
+
+        var tasks = replayPaths
+            .Select((path, index) => (index, task: Task.Run(async () =>
+            {
+                await using var fileStream = File.OpenRead(path!);
+                await using var nonSeekable = new NonSeekableForwardStream(fileStream, maxBytesPerRead: 4096);
+                return await sharedReader.ReadReplayAsync(nonSeekable);
+            })))
+            .ToArray();
+
+        await Task.WhenAll(tasks.Select(t => t.task));
+
+        foreach (var (index, task) in tasks)
+        {
+            var expected = baselines[index];
+            var actual = await task;
+
+            Assert.Equal(expected.Info.FileVersion, actual.Info.FileVersion);
+            Assert.Equal(expected.Info.LengthInMs, actual.Info.LengthInMs);
+            Assert.Equal(expected.Info.Changelist, actual.Info.Changelist);
+            Assert.Equal(expected.Info.FriendlyName, actual.Info.FriendlyName);
+            Assert.Equal(expected.Info.IsCompressed, actual.Info.IsCompressed);
+            Assert.Equal(expected.Info.IsEncrypted, actual.Info.IsEncrypted);
+            Assert.Equal(expected.Info.EncryptionKey.ToArray(), actual.Info.EncryptionKey.ToArray());
+
+            Assert.Equal(expected.Header.Major, actual.Header.Major);
+            Assert.Equal(expected.Header.Minor, actual.Header.Minor);
+            Assert.Equal(expected.Header.Patch, actual.Header.Patch);
+            Assert.Equal(expected.Header.Branch, actual.Header.Branch);
+            Assert.Equal(expected.Header.EngineNetworkVersion, actual.Header.EngineNetworkVersion);
+            Assert.Equal(expected.Header.NetworkVersion, actual.Header.NetworkVersion);
+            Assert.Equal(expected.GameData.GameSessionId, actual.GameData.GameSessionId);
+
+            var expectedPlayers = expected.PlayerData
+                .OrderBy(p => p.Id)
+                .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+                .Select(p => (p.Id, p.PlayerId, p.PlayerName, p.TeamIndex, p.Placement, p.Kills, p.TeamKills, p.IsBot, p.IsReplayOwner))
+                .ToArray();
+            var actualPlayers = actual.PlayerData
+                .OrderBy(p => p.Id)
+                .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+                .Select(p => (p.Id, p.PlayerId, p.PlayerName, p.TeamIndex, p.Placement, p.Kills, p.TeamKills, p.IsBot, p.IsReplayOwner))
+                .ToArray();
+            Assert.Equal(expectedPlayers, actualPlayers);
+
+            var expectedTeams = expected.TeamData
+                .OrderBy(t => t.TeamIndex)
+                .Select(t => (t.TeamIndex, t.Placement, t.TeamKills, t.PartyOwnerId, PlayerIds: string.Join(",", t.PlayerIds)))
+                .ToArray();
+            var actualTeams = actual.TeamData
+                .OrderBy(t => t.TeamIndex)
+                .Select(t => (t.TeamIndex, t.Placement, t.TeamKills, t.PartyOwnerId, PlayerIds: string.Join(",", t.PlayerIds)))
+                .ToArray();
+            Assert.Equal(expectedTeams, actualTeams);
+
+            Assert.Equal(expected.Eliminations, actual.Eliminations);
+
+            var expectedKillFeed = expected.KillFeed
+                .Select(k => (k.PlayerId, k.PlayerName, k.FinisherOrDowner, k.DeathCause, k.IsDowned, k.IsRevived, k.Distance))
+                .ToArray();
+            var actualKillFeed = actual.KillFeed
+                .Select(k => (k.PlayerId, k.PlayerName, k.FinisherOrDowner, k.DeathCause, k.IsDowned, k.IsRevived, k.Distance))
+                .ToArray();
+            Assert.Equal(expectedKillFeed, actualKillFeed);
+        }
+    }
+
+    [Fact]
+    public async Task ReadReplayAsync_TruncatedAndCancelledNonSeekableStreams_FailCleanlyAndReaderRemainsReusable()
+    {
+        var replayPath = FindSampleReplayPath("season11.replay");
+        Assert.NotNull(replayPath);
+
+        var services = new ServiceCollection();
+        services.AddFortniteReplayReader(options => options.ParseMode = ParseMode.Minimal);
+
+        using var provider = services.BuildServiceProvider();
+        var reader = provider.GetRequiredService<IFortniteReplayReader>();
+
+        var fullBytes = await File.ReadAllBytesAsync(replayPath!);
+
+        // Truncated stream inside chunk payload
+        await using (var truncatedBacking = new MemoryStream(fullBytes, 0, fullBytes.Length / 2, writable: false))
+        await using (var truncated = new NonSeekableForwardStream(truncatedBacking))
+        {
+            await Assert.ThrowsAsync<EndOfStreamException>(() => reader.ReadReplayAsync(truncated));
+        }
+
+        // Cancellation triggered mid-stream after a few reads
+        using (var cts = new CancellationTokenSource())
+        await using (var backing = new MemoryStream(fullBytes, writable: false))
+        await using (var cancelling = new NonSeekableForwardStream(backing, maxBytesPerRead: 1024, onReadCount: count =>
+        {
+            if (count == 3)
+            {
+                cts.Cancel();
+            }
+        }))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadReplayAsync(cancelling, cts.Token));
+        }
+
+        // Subsequent parse on the exact same reader instance must still succeed completely
+        var recovered = await reader.ReadReplayAsync(replayPath!);
+        Assert.NotEmpty(recovered.PlayerData);
+        Assert.NotEmpty(recovered.Eliminations);
+        Assert.NotNull(recovered.GameData.GameSessionId);
+    }
+
+    private sealed class NonSeekableForwardStream(
+        Stream inner,
+        int maxBytesPerRead = int.MaxValue,
+        Action<int>? onReadCount = null) : Stream
+    {
+        private int _readCount;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            onReadCount?.Invoke(++_readCount);
+            return inner.Read(buffer, offset, Math.Min(count, maxBytesPerRead));
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            onReadCount?.Invoke(++_readCount);
+            cancellationToken.ThrowIfCancellationRequested();
+            var slice = buffer.Length > maxBytesPerRead ? buffer[..maxBytesPerRead] : buffer;
+            return await inner.ReadAsync(slice, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

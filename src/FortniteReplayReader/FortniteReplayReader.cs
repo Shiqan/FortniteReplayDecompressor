@@ -206,50 +206,11 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         return await ReadReplayAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<FortniteReplay> ReadReplayAsync(Stream stream, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        cancellationToken.ThrowIfCancellationRequested();
+    public override Task<FortniteReplay> ReadReplayAsync(Stream stream, CancellationToken cancellationToken = default)
+        => base.ReadReplayAsync(stream, cancellationToken);
 
-        if (stream is MemoryStream existingMemoryStream && existingMemoryStream.TryGetBuffer(out ArraySegment<byte> buffer))
-        {
-            var position = (int)existingMemoryStream.Position;
-            if (position >= existingMemoryStream.Length)
-            {
-                return ReadReplay(ReadOnlyMemory<byte>.Empty);
-            }
-
-            return ReadReplay(buffer.AsMemory(position, (int)(existingMemoryStream.Length - position)));
-        }
-
-        var initialCapacity = stream.CanSeek
-            ? (int)Math.Clamp(stream.Length - stream.Position, 0, int.MaxValue)
-            : 0;
-        using var bufferStream = initialCapacity > 0 ? new MemoryStream(initialCapacity) : new MemoryStream();
-        await stream.CopyToAsync(bufferStream, cancellationToken).ConfigureAwait(false);
-
-        return ReadReplay(bufferStream.TryGetBuffer(out ArraySegment<byte> copied)
-            ? copied.AsMemory()
-            : bufferStream.ToArray().AsMemory());
-    }
-
-    public override FortniteReplay ReadReplay(FArchive archive)
-    {
-        ArgumentNullException.ThrowIfNull(archive);
-
-        var session = (FortniteParseSession)CreateParseSession();
-
-        try
-        {
-            ReadReplayInfo(archive, session);
-            ReadReplayChunks(archive, session);
-            return session.Builder.Build(session.Replay);
-        }
-        finally
-        {
-            session.Reset();
-        }
-    }
+    protected override FortniteReplay FinalizeReplay(ReplayParseSession session)
+        => ((FortniteParseSession)session).Builder.Build(session.Replay);
 
     internal void SetReplayForTest(FortniteReplay replay) => Replay = replay;
 

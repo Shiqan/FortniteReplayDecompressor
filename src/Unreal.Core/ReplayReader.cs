@@ -1,4 +1,7 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Unreal.Core.Contracts;
@@ -262,13 +265,55 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             ReadReplayInfo(archive, session);
             ReadReplayChunks(archive, session);
 
-            return session.Replay;
+            return FinalizeReplay(session);
         }
         finally
         {
             session.Reset();
         }
     }
+
+    /// <summary>
+    /// Asynchronously reads and parses a replay from <paramref name="stream"/>.
+    /// Uses a zero-copy in-memory path when <paramref name="stream"/> is a <see cref="MemoryStream"/> exposing its buffer,
+    /// and otherwise streams one chunk at a time using pooled buffers.
+    /// </summary>
+    public virtual async Task<T> ReadReplayAsync(Stream stream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (stream is MemoryStream existingMemoryStream && existingMemoryStream.TryGetBuffer(out ArraySegment<byte> buffer))
+        {
+            var position = (int)existingMemoryStream.Position;
+            if (position >= existingMemoryStream.Length)
+            {
+                using var emptyArchive = new BinaryReader(ReadOnlyMemory<byte>.Empty);
+                return ReadReplay(emptyArchive);
+            }
+
+            using var memoryArchive = new BinaryReader(buffer.AsMemory(position, (int)(existingMemoryStream.Length - position)));
+            return ReadReplay(memoryArchive);
+        }
+
+        var session = CreateParseSession();
+
+        try
+        {
+            var replayVersion = await ReadReplayInfoAsync(stream, session, cancellationToken).ConfigureAwait(false);
+            await ReadReplayChunksAsync(stream, replayVersion, session, cancellationToken).ConfigureAwait(false);
+            return FinalizeReplay(session);
+        }
+        finally
+        {
+            session.Reset();
+        }
+    }
+
+    /// <summary>
+    /// Finalizes the parsed replay produced for <paramref name="session"/>.
+    /// </summary>
+    protected virtual T FinalizeReplay(ReplayParseSession session) => session.Replay;
 
     /// <summary>
     /// Reset the default session back to initial values.
@@ -502,6 +547,145 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 archive.Seek(offset + chunkSize, SeekOrigin.Begin);
             }
         }
+    }
+
+    /// <summary>
+    /// Streams and parses replay chunks one chunk at a time from <paramref name="stream"/> using pooled chunk buffers.
+    /// </summary>
+    protected internal virtual async Task ReadReplayChunksAsync(
+        Stream stream,
+        ReplayVersionHistory replayVersion,
+        ReplayParseSession session,
+        CancellationToken cancellationToken = default)
+    {
+        var headerBuffer = ArrayPool<byte>.Shared.Rent(8);
+        try
+        {
+            NetworkReplayVersion? networkReplayVersion = null;
+            long offset = 0;
+
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var bytesRead = await stream.ReadAtLeastAsync(
+                    headerBuffer.AsMemory(0, 8),
+                    minimumBytes: 8,
+                    throwOnEndOfStream: false,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
+                if (bytesRead < 8)
+                {
+                    throw new EndOfStreamException($"Truncated replay chunk header at offset {offset}: expected 8 bytes, read {bytesRead} bytes.");
+                }
+
+                var chunkType = (ReplayChunkType)BinaryPrimitives.ReadUInt32LittleEndian(headerBuffer.AsSpan(0, 4));
+                var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(headerBuffer.AsSpan(4, 4));
+                offset += 8;
+
+                if (chunkSize <= 0)
+                {
+                    _logger?.LogError("Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}. Stopping the parsing...", chunkSize, chunkType, offset);
+                    throw new InvalidReplayException($"Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}.");
+                }
+
+                if (stream.CanSeek && chunkSize > stream.Length - stream.Position)
+                {
+                    throw new EndOfStreamException($"Truncated replay chunk ({chunkType}) at offset {offset}: expected {chunkSize} bytes, remaining {stream.Length - stream.Position} bytes.");
+                }
+
+                var shouldParse =
+                    (chunkType == ReplayChunkType.ReplayData && _parseMode > ParseMode.EventsOnly) ||
+                    chunkType == ReplayChunkType.Event ||
+                    chunkType == ReplayChunkType.Header;
+
+                if (!shouldParse)
+                {
+                    await SkipBytesAsync(stream, chunkSize, cancellationToken).ConfigureAwait(false);
+                    offset += chunkSize;
+                    continue;
+                }
+
+                // When a ReplayData chunk is neither compressed nor encrypted, ReadExternalData can retain a slice
+                // of the chunk archive in NetGuidCache.ExternalData across chunks, so use an owned buffer in that case.
+                var requiresOwnedBuffer =
+                    chunkType == ReplayChunkType.ReplayData &&
+                    !session.Replay.Info.IsCompressed &&
+                    !session.Replay.Info.IsEncrypted;
+
+                if (requiresOwnedBuffer)
+                {
+                    var ownedBuffer = new byte[chunkSize];
+                    await stream.ReadExactlyAsync(ownedBuffer, cancellationToken).ConfigureAwait(false);
+                    networkReplayVersion = ProcessReplayChunk(ownedBuffer, chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
+                }
+                else
+                {
+                    var chunkBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+                    try
+                    {
+                        var chunkMemory = chunkBuffer.AsMemory(0, chunkSize);
+                        await stream.ReadExactlyAsync(chunkMemory, cancellationToken).ConfigureAwait(false);
+                        networkReplayVersion = ProcessReplayChunk(chunkMemory, chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(chunkBuffer);
+                    }
+                }
+
+                offset += chunkSize;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(headerBuffer);
+        }
+    }
+
+    private NetworkReplayVersion? ProcessReplayChunk(
+        ReadOnlyMemory<byte> chunkMemory,
+        ReplayChunkType chunkType,
+        int chunkSize,
+        long offset,
+        ReplayVersionHistory replayVersion,
+        NetworkReplayVersion? networkReplayVersion,
+        ReplayParseSession session)
+    {
+        using var chunkArchive = new BinaryReader(chunkMemory)
+        {
+            ReplayVersion = replayVersion,
+            EngineNetworkVersion = session.Replay.Header.EngineNetworkVersion,
+            NetworkVersion = session.Replay.Header.NetworkVersion,
+            ReplayHeaderFlags = session.Replay.Header.Flags,
+            NetworkReplayVersion = networkReplayVersion
+        };
+
+        if (chunkType == ReplayChunkType.ReplayData)
+        {
+            ReadReplayData(chunkArchive, chunkSize, session);
+        }
+        else if (chunkType == ReplayChunkType.Event)
+        {
+            ReadEvent(chunkArchive, session);
+        }
+        else if (chunkType == ReplayChunkType.Header)
+        {
+            ReadReplayHeader(chunkArchive, session);
+            networkReplayVersion = chunkArchive.NetworkReplayVersion;
+        }
+
+        if (chunkArchive.Position != chunkSize)
+        {
+            _logger?.LogDebug("Chunk ({chunkType}) at offset {offset} not fully read...", chunkType, offset);
+        }
+
+        return networkReplayVersion;
     }
 
 
@@ -789,6 +973,226 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         session.Replay.Info = info;
+    }
+
+    /// <summary>
+    /// Asynchronously reads and validates the <see cref="ReplayInfo"/> header directly from <paramref name="stream"/>.
+    /// </summary>
+    protected internal virtual async Task<ReplayVersionHistory> ReadReplayInfoAsync(
+        Stream stream,
+        ReplayParseSession session,
+        CancellationToken cancellationToken = default)
+    {
+        var scratch = ArrayPool<byte>.Shared.Rent(8);
+        try
+        {
+            var magicNumber = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+            if (magicNumber != FileMagic)
+            {
+                _logger?.LogError("Invalid replay file, expected file magic {ExpectedMagic}, found {ActualMagic}", FileMagic, magicNumber);
+                throw new InvalidReplayException("Invalid replay file");
+            }
+
+            var fileVersion = (ReplayVersionHistory)await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+            if (fileVersion > ReplayVersionHistory.LATEST)
+            {
+                _logger?.LogWarning("Found unexpected ReplayVersionHistory: {FileVersion}", fileVersion);
+            }
+
+            if (fileVersion >= ReplayVersionHistory.HISTORY_CUSTOM_VERSIONS)
+            {
+                var customVersionCount = await ReadInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+                if (customVersionCount < 0)
+                {
+                    throw new InvalidReplayException($"Invalid custom version count: {customVersionCount}");
+                }
+
+                // version guid -> 16 bytes, version -> 4 bytes
+                await SkipBytesAsync(stream, (long)customVersionCount * 20, cancellationToken).ConfigureAwait(false);
+            }
+
+            var lengthInMs = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+            var networkVersion = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+            var changelist = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+            var friendlyName = await ReadFStringAsync(stream, scratch, cancellationToken).ConfigureAwait(false);
+            var isLive = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false) >= 1u;
+            DateTime timestamp = default;
+            var isCompressed = false;
+            var isEncrypted = false;
+            ReadOnlyMemory<byte> encryptionKey = default;
+
+            if (fileVersion >= ReplayVersionHistory.HISTORY_RECORDED_TIMESTAMP)
+            {
+                timestamp = DateTime.FromBinary(await ReadInt64Async(stream, scratch, cancellationToken).ConfigureAwait(false));
+            }
+
+            if (fileVersion >= ReplayVersionHistory.HISTORY_COMPRESSION)
+            {
+                isCompressed = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false) >= 1u;
+            }
+
+            if (fileVersion >= ReplayVersionHistory.HISTORY_ENCRYPTION)
+            {
+                isEncrypted = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false) >= 1u;
+                var size = await ReadUInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+                if (size > int.MaxValue)
+                {
+                    throw new InvalidReplayException($"Invalid encryption key length: {size}");
+                }
+
+                if (size > 0)
+                {
+                    if (stream.CanSeek && size > stream.Length - stream.Position)
+                    {
+                        throw new EndOfStreamException($"Truncated encryption key: expected {size} bytes, remaining {stream.Length - stream.Position} bytes.");
+                    }
+
+                    var keyBuffer = new byte[(int)size];
+                    await stream.ReadExactlyAsync(keyBuffer, cancellationToken).ConfigureAwait(false);
+                    encryptionKey = keyBuffer;
+                }
+                else
+                {
+                    encryptionKey = Array.Empty<byte>();
+                }
+            }
+
+            var info = new ReplayInfo
+            {
+                FileVersion = fileVersion,
+                LengthInMs = lengthInMs,
+                NetworkVersion = networkVersion,
+                Changelist = changelist,
+                FriendlyName = friendlyName,
+                IsLive = isLive,
+                Timestamp = timestamp,
+                IsCompressed = isCompressed,
+                IsEncrypted = isEncrypted,
+                EncryptionKey = encryptionKey
+            };
+
+            if (!info.IsLive && info.IsEncrypted && info.EncryptionKey.Length == 0)
+            {
+                _logger?.LogError("ReadReplayInfo: Completed replay is marked encrypted but has no key!");
+                throw new InvalidReplayException("Completed replay is marked encrypted but has no key!");
+            }
+
+            if (info.IsLive && info.IsEncrypted)
+            {
+                _logger?.LogError("ReadReplayInfo: Replay is marked encrypted but not yet marked as completed!");
+                throw new InvalidReplayException("Replay is marked encrypted but not yet marked as completed!");
+            }
+
+            session.Replay.Info = info;
+            return fileVersion;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(scratch);
+        }
+    }
+
+    private static async Task<uint> ReadUInt32Async(Stream stream, byte[] scratch, CancellationToken cancellationToken)
+    {
+        await stream.ReadExactlyAsync(scratch.AsMemory(0, 4), cancellationToken).ConfigureAwait(false);
+        return BinaryPrimitives.ReadUInt32LittleEndian(scratch.AsSpan(0, 4));
+    }
+
+    private static async Task<int> ReadInt32Async(Stream stream, byte[] scratch, CancellationToken cancellationToken)
+    {
+        await stream.ReadExactlyAsync(scratch.AsMemory(0, 4), cancellationToken).ConfigureAwait(false);
+        return BinaryPrimitives.ReadInt32LittleEndian(scratch.AsSpan(0, 4));
+    }
+
+    private static async Task<long> ReadInt64Async(Stream stream, byte[] scratch, CancellationToken cancellationToken)
+    {
+        await stream.ReadExactlyAsync(scratch.AsMemory(0, 8), cancellationToken).ConfigureAwait(false);
+        return BinaryPrimitives.ReadInt64LittleEndian(scratch.AsSpan(0, 8));
+    }
+
+    private static async Task<string> ReadFStringAsync(Stream stream, byte[] scratch, CancellationToken cancellationToken)
+    {
+        var length = await ReadInt32Async(stream, scratch, cancellationToken).ConfigureAwait(false);
+        if (length == 0)
+        {
+            return string.Empty;
+        }
+
+        var isUnicode = length < 0;
+        var byteCountLong = isUnicode ? -2L * length : length;
+        if (byteCountLong <= 0 || byteCountLong > int.MaxValue)
+        {
+            throw new InvalidReplayException($"Invalid FString length: {length}");
+        }
+
+        var byteCount = (int)byteCountLong;
+        if (stream.CanSeek && byteCount > stream.Length - stream.Position)
+        {
+            throw new EndOfStreamException($"Truncated FString: expected {byteCount} bytes, remaining {stream.Length - stream.Position} bytes.");
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            await stream.ReadExactlyAsync(buffer.AsMemory(0, byteCount), cancellationToken).ConfigureAwait(false);
+            ReadOnlySpan<byte> bytes = buffer.AsSpan(0, byteCount);
+            if (!isUnicode)
+            {
+                if (bytes.Length > 0 && bytes[^1] == 0)
+                {
+                    bytes = bytes[..^1];
+                }
+
+                return Encoding.Default.GetString(bytes).Trim(' ');
+            }
+
+            if (bytes.Length >= 2 && bytes[^1] == 0 && bytes[^2] == 0)
+            {
+                bytes = bytes[..^2];
+            }
+
+            return Encoding.Unicode.GetString(bytes).Trim(' ');
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static async Task SkipBytesAsync(Stream stream, long byteCount, CancellationToken cancellationToken)
+    {
+        if (byteCount <= 0)
+        {
+            return;
+        }
+
+        if (stream.CanSeek)
+        {
+            var remaining = stream.Length - stream.Position;
+            if (byteCount > remaining)
+            {
+                throw new EndOfStreamException($"Unexpected end of stream while skipping {byteCount} bytes (remaining {remaining} bytes).");
+            }
+
+            stream.Seek(byteCount, SeekOrigin.Current);
+            return;
+        }
+
+        var skipBuffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(byteCount, 8192));
+        try
+        {
+            var remaining = byteCount;
+            while (remaining > 0)
+            {
+                var toRead = (int)Math.Min(remaining, skipBuffer.Length);
+                await stream.ReadExactlyAsync(skipBuffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                remaining -= toRead;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(skipBuffer);
+        }
     }
 
     /// <summary>

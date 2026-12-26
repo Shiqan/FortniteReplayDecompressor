@@ -107,4 +107,60 @@ public class NetBitReaderTest
         Assert.False(reader.IsError);
         Assert.True(reader.AtEnd());
     }
+
+    [Fact]
+    public void SerializePropertyPlanePreLwcTest()
+    {
+        var rawBytes = new byte[16];
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(0, 4), 1.0f);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(4, 4), -2.5f);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(8, 4), 3.25f);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(12, 4), 4.5f);
+
+        var reader = new NetBitReader(rawBytes)
+        {
+            EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME
+        };
+
+        var plane = reader.SerializePropertyPlane();
+        Assert.Equal(new FPlane(1.0, -2.5, 3.25, 4.5), plane);
+        Assert.False(reader.IsError);
+        Assert.True(reader.AtEnd());
+    }
+
+    [Fact]
+    public void SerializePropertyPlaneLwcTest()
+    {
+        var rawBytes = new byte[32];
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(0, 8), 10.5);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(8, 8), -20.25);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(16, 8), 30.75);
+        BitConverter.TryWriteBytes(rawBytes.AsSpan(24, 8), 40.125);
+
+        var reader = new NetBitReader(rawBytes)
+        {
+            EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_PACKED_VECTOR_LWC_SUPPORT
+        };
+
+        var plane = reader.SerializePropertyPlane();
+        Assert.Equal(new FPlane(10.5, -20.25, 30.75, 40.125), plane);
+        Assert.False(reader.IsError);
+        Assert.True(reader.AtEnd());
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x87, 0x04 }, 323u)]
+    [InlineData(new byte[] { 0x00 }, 0u)]
+    public void SerializePropertyWeakObjectAndInterfaceTest(byte[] rawBytes, uint expectedGuid)
+    {
+        var weakReader = new NetBitReader(rawBytes);
+        Assert.Equal(expectedGuid, weakReader.SerializePropertyWeakObject());
+        Assert.False(weakReader.IsError);
+        Assert.True(weakReader.AtEnd());
+
+        var interfaceReader = new NetBitReader(rawBytes);
+        Assert.Equal(expectedGuid, interfaceReader.SerializePropertyInterface());
+        Assert.False(interfaceReader.IsError);
+        Assert.True(interfaceReader.AtEnd());
+    }
 }

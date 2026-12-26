@@ -118,7 +118,21 @@ public sealed class NetBitReader : BitReader
     /// </summary>
     public FVector SerializePropertyVector100() => ReadPackedVector(100, 30);
 
-    public void SerializPropertyPlane() => throw new NotImplementedException("SerializPropertyPlane in NetBitReader not implemented");
+    /// <summary>
+    /// Serializes an <see cref="FPlane"/> (<c>X</c>, <c>Y</c>, <c>Z</c>, <c>W</c>), using 32-bit floats before LWC and 64-bit doubles starting with <see cref="EngineNetworkVersionHistory.HISTORY_PACKED_VECTOR_LWC_SUPPORT"/>.
+    /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Core/Public/Math/Plane.h
+    /// </summary>
+    public FPlane SerializePropertyPlane()
+    {
+        var vector = ReadFVector();
+        var w = EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_PACKED_VECTOR_LWC_SUPPORT
+            ? ReadDouble()
+            : ReadSingle();
+        return new FPlane(vector.X, vector.Y, vector.Z, w);
+    }
+
+    [Obsolete("Use SerializePropertyPlane() instead.")]
+    public void SerializPropertyPlane() => _ = SerializePropertyPlane();
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/099c2469b494de4752e9d63535767bb9fcc90d16/Engine/Source/Runtime/Core/Private/Math/UnrealMath.cpp#L832
@@ -192,6 +206,16 @@ public sealed class NetBitReader : BitReader
     public uint SerializePropertyObject() =>
         //InternalLoadObject(); // TODO make available in archive
         ReadIntPacked();
+
+    /// <summary>
+    /// Serializes a weak object reference (<c>FWeakObjectProperty</c>) as a packed network GUID, matching <see cref="SerializePropertyObject"/>.
+    /// </summary>
+    public uint SerializePropertyWeakObject() => SerializePropertyObject();
+
+    /// <summary>
+    /// Serializes an interface property (<c>FInterfaceProperty</c>) object reference as a packed network GUID, matching <see cref="SerializePropertyObject"/>.
+    /// </summary>
+    public uint SerializePropertyInterface() => SerializePropertyObject();
 
 
     /// <summary>

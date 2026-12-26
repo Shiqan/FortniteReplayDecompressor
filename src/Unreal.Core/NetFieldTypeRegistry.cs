@@ -303,6 +303,7 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         PrimitiveTypeLayout[typeof(string)] = RepLayoutCmdType.PropertyString;
         PrimitiveTypeLayout[typeof(FVector)] = RepLayoutCmdType.PropertyVector;
         PrimitiveTypeLayout[typeof(FVector2D)] = RepLayoutCmdType.PropertyVector2D;
+        PrimitiveTypeLayout[typeof(FPlane)] = RepLayoutCmdType.PropertyPlane;
         PrimitiveTypeLayout[typeof(FRotator)] = RepLayoutCmdType.PropertyRotator;
         PrimitiveTypeLayout[typeof(FRepMovement)] = RepLayoutCmdType.RepMovement;
         PrimitiveTypeLayout[typeof(object)] = RepLayoutCmdType.Ignore;

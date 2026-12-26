@@ -21,11 +21,23 @@ public class NetFieldGroup1 : INetFieldExportGroup
     [NetFieldExport("QuatField", RepLayoutCmdType.PropertyQuat)]
     public FQuat? QuatField { get; set; }
 
+    [NetFieldExport("PlaneField", RepLayoutCmdType.PropertyPlane)]
+    public FPlane? PlaneField { get; set; }
+
+    [NetFieldExport("WeakObjectField", RepLayoutCmdType.PropertyWeakObject)]
+    public uint? WeakObjectField { get; set; }
+
+    [NetFieldExport("InterfaceField", RepLayoutCmdType.PropertyInterface)]
+    public uint? InterfaceField { get; set; }
+
     [NetFieldExport("ArrayField", RepLayoutCmdType.DynamicArray)]
     public ItemDefinition[]? ArrayField { get; set; }
 
     [NetFieldExport("ShortArrayField", RepLayoutCmdType.DynamicArray)]
     public short[]? ShortArrayField { get; set; }
+
+    [NetFieldExport("PlaneArrayField", RepLayoutCmdType.DynamicArray)]
+    public FPlane[]? PlaneArrayField { get; set; }
 }
 
 [NetFieldExportGroup("group2", minimalParseMode: ParseMode.Full)]
@@ -361,5 +373,93 @@ public class NetFieldParserTest
         Assert.True(parser.ReadField(data, export, export.Handle, group, reader));
         Assert.False(reader.IsError);
         Assert.Equal([42], data.ShortArrayField);
+    }
+
+    [Fact]
+    public void ReadPropertyPlaneWeakObjectAndInterfaceFieldsTest()
+    {
+        var parser = new NetFieldParser(new NetGuidCache(), ParseMode.Full, typeof(NetFieldParserTest).Assembly);
+
+        var planeExport = new NetFieldExport { Handle = 0, Name = "PlaneField" };
+        var weakExport = new NetFieldExport { Handle = 1, Name = "WeakObjectField" };
+        var ifaceExport = new NetFieldExport { Handle = 2, Name = "InterfaceField" };
+        var planeArrayExport = new NetFieldExport { Handle = 3, Name = "PlaneArrayField" };
+        var group = new NetFieldExportGroup
+        {
+            PathName = "group1",
+            NetFieldExportsLength = 4,
+            NetFieldExports = [planeExport, weakExport, ifaceExport, planeArrayExport],
+            PathNameIndex = 1
+        };
+
+        var data = (NetFieldGroup1)parser.CreateType(group.PathName)!;
+
+        // PlaneField (pre-LWC: 4 floats)
+        var planeBytes = new byte[16];
+        BitConverter.TryWriteBytes(planeBytes.AsSpan(0, 4), 1.0f);
+        BitConverter.TryWriteBytes(planeBytes.AsSpan(4, 4), 2.0f);
+        BitConverter.TryWriteBytes(planeBytes.AsSpan(8, 4), 3.0f);
+        BitConverter.TryWriteBytes(planeBytes.AsSpan(12, 4), 4.0f);
+        var planeReader = new NetBitReader(planeBytes)
+        {
+            EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME
+        };
+        Assert.True(parser.ReadField(data, planeExport, planeExport.Handle, group, planeReader));
+        Assert.True(planeReader.AtEnd());
+        Assert.False(planeReader.IsError);
+        Assert.Equal(new FPlane(1.0, 2.0, 3.0, 4.0), data.PlaneField);
+
+        // PlaneField (LWC: 4 doubles)
+        var lwcPlaneBytes = new byte[32];
+        BitConverter.TryWriteBytes(lwcPlaneBytes.AsSpan(0, 8), 5.5);
+        BitConverter.TryWriteBytes(lwcPlaneBytes.AsSpan(8, 8), -6.25);
+        BitConverter.TryWriteBytes(lwcPlaneBytes.AsSpan(16, 8), 7.75);
+        BitConverter.TryWriteBytes(lwcPlaneBytes.AsSpan(24, 8), -8.5);
+        var lwcPlaneReader = new NetBitReader(lwcPlaneBytes)
+        {
+            EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_PACKED_VECTOR_LWC_SUPPORT
+        };
+        Assert.True(parser.ReadField(data, planeExport, planeExport.Handle, group, lwcPlaneReader));
+        Assert.True(lwcPlaneReader.AtEnd());
+        Assert.False(lwcPlaneReader.IsError);
+        Assert.Equal(new FPlane(5.5, -6.25, 7.75, -8.5), data.PlaneField);
+
+        // WeakObjectField (packed uint 323)
+        var weakReader = new NetBitReader([0x87, 0x04]);
+        Assert.True(parser.ReadField(data, weakExport, weakExport.Handle, group, weakReader));
+        Assert.True(weakReader.AtEnd());
+        Assert.False(weakReader.IsError);
+        Assert.Equal(323u, data.WeakObjectField);
+
+        // InterfaceField (packed uint 323)
+        var ifaceReader = new NetBitReader([0x87, 0x04]);
+        Assert.True(parser.ReadField(data, ifaceExport, ifaceExport.Handle, group, ifaceReader));
+        Assert.True(ifaceReader.AtEnd());
+        Assert.False(ifaceReader.IsError);
+        Assert.Equal(323u, data.InterfaceField);
+
+        // PlaneArrayField (DynamicArray of 1 pre-LWC FPlane: 128 bits = packed 0x80, 0x02)
+        // count=1 (0x02), index=1->0 (0x02), handle=4->3 (0x08), numBits=128 (0x80, 0x02), 16 plane bytes, handleTerm=0x00, arrayTerm=0x00
+        var arrayBytes = new byte[4 + 1 + 16 + 2];
+        arrayBytes[0] = 0x02; // count = 1
+        arrayBytes[1] = 0x02; // index = 1 (0)
+        arrayBytes[2] = 0x08; // handle = 4 (3)
+        arrayBytes[3] = 0x01; // numBits = 128 (low 7 bits = 0 with continuation bit 1 => 0x01, next byte = 1 << 1 => 0x02)
+        arrayBytes[4] = 0x02;
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(5, 4), 1.0f);
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(9, 4), 2.0f);
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(13, 4), 3.0f);
+        BitConverter.TryWriteBytes(arrayBytes.AsSpan(17, 4), 4.0f);
+        arrayBytes[21] = 0x00;
+        arrayBytes[22] = 0x00;
+
+        var arrayReader = new NetBitReader(arrayBytes)
+        {
+            EngineNetworkVersion = EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME
+        };
+        Assert.True(parser.ReadField(data, planeArrayExport, planeArrayExport.Handle, group, arrayReader));
+        Assert.False(arrayReader.IsError);
+        Assert.NotNull(data.PlaneArrayField);
+        Assert.Equal([new FPlane(1.0, 2.0, 3.0, 4.0)], data.PlaneArrayField);
     }
 }

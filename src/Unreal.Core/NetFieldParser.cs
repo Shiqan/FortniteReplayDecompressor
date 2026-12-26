@@ -185,7 +185,7 @@ public sealed class NetFieldParser : INetFieldParser
         if (_typeRegistry.ClassNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo) &&
             groupInfo.Properties.TryGetValue(propertyName, out var fieldInfo))
         {
-            return CreatePropertyInstance(fieldInfo.PropertyInfo.PropertyType);
+            return CreatePropertyInstance(fieldInfo.PropertyType);
         }
 
         return null;
@@ -262,7 +262,7 @@ public sealed class NetFieldParser : INetFieldParser
                             || (netBitReader.NetworkReplayVersion.Branch?.Contains("+Release-41.") ?? false)))
                         ? RotatorQuantization.ShortComponents
                         : RotatorQuantization.ByteComponents),
-            _ => ReadDataType(netFieldInfo.Attribute.Type, netBitReader, netFieldInfo.PropertyInfo.PropertyType),
+            _ => ReadDataType(netFieldInfo.Attribute.Type, netBitReader, netFieldInfo.PropertyType),
         };
 
         if (data != null && !netBitReader.IsError)
@@ -382,7 +382,7 @@ public sealed class NetFieldParser : INetFieldParser
     {
         var arrayIndexes = netBitReader.ReadIntPacked();
 
-        var elementType = fieldInfo.PropertyInfo.PropertyType.GetElementType();
+        var elementType = fieldInfo.PropertyType.GetElementType();
         if (elementType is null)
         {
             return null;

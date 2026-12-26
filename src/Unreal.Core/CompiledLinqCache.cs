@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Linq.Expressions;
+using System.Threading;
 using Unreal.Core.Contracts;
 
 namespace Unreal.Core;
@@ -10,7 +11,11 @@ internal sealed class CompiledLinqCache
 
     private readonly KeyList<Type, Func<INetFieldExportGroup>> _compiledBuilders = new();
 
+    private int _runtimeCompiledFactoryCount;
+
     internal int TotalTypes => _compiledBuilders.Length;
+
+    internal int RuntimeCompiledFactoryCount => Volatile.Read(ref _runtimeCompiledFactoryCount);
 
     internal int AddExportType(Type type)
     {
@@ -19,7 +24,11 @@ internal sealed class CompiledLinqCache
             return index;
         }
 
-        _compiledBuilders.Add(type, CreateFunction<INetFieldExportGroup>(type));
+        var factory = GeneratedNetFieldMetadataRegistry.TryGetExportFactory(type, out var generatedFactory)
+            ? generatedFactory
+            : CreateRuntimeFunction<INetFieldExportGroup>(type);
+
+        _compiledBuilders.Add(type, factory);
 
         return _compiledBuilders.Length - 1;
     }
@@ -28,12 +37,16 @@ internal sealed class CompiledLinqCache
 
     public IProperty CreatePropertyObject(Type type)
     {
-        var builder = _compiledIPropertyBuilders.GetOrAdd(type, static t => CreateFunction<IProperty>(t));
+        var builder = _compiledIPropertyBuilders.GetOrAdd(type, t =>
+            GeneratedNetFieldMetadataRegistry.TryGetPropertyFactory(t, out var generatedFactory)
+                ? generatedFactory
+                : CreateRuntimeFunction<IProperty>(t));
         return builder();
     }
 
-    private static Func<T> CreateFunction<T>(Type type)
+    private Func<T> CreateRuntimeFunction<T>(Type type)
     {
+        Interlocked.Increment(ref _runtimeCompiledFactoryCount);
         var block = Expression.Block(type, Expression.New(type));
         var builder = Expression.Lambda<Func<T>>(block).Compile();
 

@@ -9,6 +9,7 @@
   <Project Path="src\OozSharp\OozSharp.csproj" />
   <Project Path="src\OozSharp.Test\OozSharp.Test.csproj" />
   <Project Path="src\Unreal.Core\Unreal.Core.csproj" />
+  <Project Path="src\Unreal.Core.SourceGenerators\Unreal.Core.SourceGenerators.csproj" />
   <Project Path="src\Unreal.Core.Test\Unreal.Core.Test.csproj" />
   <Project Path="src\Unreal.Encryption\Unreal.Encryption.csproj" />
   <Project Path="src\Unreal.Encryption.Test\Unreal.Encryption.Test.csproj" />

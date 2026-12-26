@@ -26,6 +26,9 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
     internal Dictionary<Type, RepLayoutCmdType> PrimitiveTypeLayout { get; } = [];
     internal CompiledLinqCache LinqCache { get; } = new();
 
+    internal int RuntimeFallbackTypeCount { get; private set; }
+    internal int RuntimeDynamicSetterCount { get; private set; }
+
     /// <inheritdoc />
     public ParseMode ParseMode { get; }
 
@@ -113,12 +116,36 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // Add all NetFieldExportGroups
         foreach (var type in types)
         {
-            var attribute = type.GetCustomAttribute<NetFieldExportGroupAttribute>();
-            if (attribute is null || ignoredTypes.Contains(type))
+            if (ignoredTypes.Contains(type))
             {
                 continue;
             }
 
+            if (GeneratedNetFieldMetadataRegistry.TryGet(type, out var generated))
+            {
+                if (generated.GroupPath is not null && generated.GroupMinimalParseMode <= mode)
+                {
+                    var info = new NetFieldGroupInfo
+                    {
+                        Type = type,
+                        TypeId = LinqCache.AddExportType(type),
+                        GroupIndex = NetFieldGroups.Length,
+                    };
+
+                    NetFieldGroups.Add(generated.GroupPath, info);
+                    AddGeneratedNetFieldInfo(generated, info, mode);
+                }
+
+                continue;
+            }
+
+            var attribute = type.GetCustomAttribute<NetFieldExportGroupAttribute>();
+            if (attribute is null)
+            {
+                continue;
+            }
+
+            RuntimeFallbackTypeCount++;
             if (attribute.MinimalParseMode <= mode)
             {
                 var info = new NetFieldGroupInfo
@@ -136,12 +163,38 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // Add all groups matched by path prefix
         foreach (var type in types)
         {
-            var attribute = type.GetCustomAttribute<NetFieldExportGroupPrefixAttribute>();
-            if (attribute is null || ignoredTypes.Contains(type))
+            if (ignoredTypes.Contains(type))
             {
                 continue;
             }
 
+            if (GeneratedNetFieldMetadataRegistry.TryGet(type, out var generated))
+            {
+                if (generated.GroupPrefix is not null && generated.GroupPrefixMinimalParseMode <= mode)
+                {
+                    var info = new NetFieldGroupInfo
+                    {
+                        Type = type,
+                        TypeId = LinqCache.AddExportType(type),
+                        GroupIndex = NetFieldGroups.Length,
+                    };
+
+                    // Reserve a stable GroupIndex in NetFieldGroups without polluting exact group path lookups.
+                    NetFieldGroups.Add($"\0__prefix__:{type.FullName ?? generated.GroupPrefix}", info);
+                    AddGeneratedNetFieldInfo(generated, info, mode);
+                    PrefixGroups.Add((generated.GroupPrefix, info));
+                }
+
+                continue;
+            }
+
+            var attribute = type.GetCustomAttribute<NetFieldExportGroupPrefixAttribute>();
+            if (attribute is null)
+            {
+                continue;
+            }
+
+            RuntimeFallbackTypeCount++;
             if (attribute.MinimalParseMode <= mode)
             {
                 var info = new NetFieldGroupInfo
@@ -161,12 +214,25 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // Add all subgroups
         foreach (var type in types)
         {
+            if (GeneratedNetFieldMetadataRegistry.TryGet(type, out var generated))
+            {
+                if (generated.SubGroupPath is not null &&
+                    generated.SubGroupMinimalParseMode <= mode &&
+                    NetFieldGroups.TryGetValue(generated.SubGroupPath, out var generatedGroupInfo))
+                {
+                    AddGeneratedNetFieldInfo(generated, generatedGroupInfo, mode);
+                }
+
+                continue;
+            }
+
             var attribute = type.GetCustomAttribute<NetFieldExportSubGroupAttribute>();
             if (attribute is null)
             {
                 continue;
             }
 
+            RuntimeFallbackTypeCount++;
             if (attribute.MinimalParseMode <= mode && NetFieldGroups.TryGetValue(attribute.Path, out var info))
             {
                 AddNetFieldInfo(type, info, mode);
@@ -176,12 +242,25 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // ClassNetCaches
         foreach (var type in types)
         {
+            if (GeneratedNetFieldMetadataRegistry.TryGet(type, out var generated))
+            {
+                if (generated.ClassNetCachePath is not null && generated.ClassNetCacheMinimalParseMode <= mode)
+                {
+                    var info = new ClassNetCacheInfo();
+                    AddGeneratedClassNetInfo(generated, info);
+                    ClassNetCacheToNetFieldGroup[generated.ClassNetCachePath] = info;
+                }
+
+                continue;
+            }
+
             var attribute = type.GetCustomAttribute<NetFieldExportClassNetCacheAttribute>();
             if (attribute is null)
             {
                 continue;
             }
 
+            RuntimeFallbackTypeCount++;
             if (attribute.MinimalParseMode <= mode)
             {
                 var info = new ClassNetCacheInfo();
@@ -193,9 +272,20 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         // PlayerControllers
         foreach (var type in types)
         {
+            if (GeneratedNetFieldMetadataRegistry.TryGet(type, out var generated))
+            {
+                if (generated.PlayerControllerPath is not null)
+                {
+                    _playerControllerGroups.Add(generated.PlayerControllerPath);
+                }
+
+                continue;
+            }
+
             var attribute = type.GetCustomAttribute<PlayerControllerAttribute>();
             if (attribute is not null)
             {
+                RuntimeFallbackTypeCount++;
                 _playerControllerGroups.Add(attribute.Path);
             }
         }
@@ -233,6 +323,79 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
                 PrimitiveTypeLayout[type] = RepLayoutCmdType.Property;
                 _propertyTypes.Add(type);
             }
+        }
+    }
+
+    private void AddGeneratedNetFieldInfo(GeneratedNetFieldTypeMetadata generated, NetFieldGroupInfo info, ParseMode mode)
+    {
+        var properties = generated.Properties;
+        for (var i = 0; i < properties.Length; i++)
+        {
+            var prop = properties[i];
+            if (prop.MinimalParseMode is not null && prop.MinimalParseMode > mode)
+            {
+                continue;
+            }
+
+            int? elementTypeId = prop.ArrayElementType is not null
+                ? LinqCache.AddExportType(prop.ArrayElementType)
+                : null;
+
+            RepMovementAttribute? movementAttribute = prop.HasRepMovement
+                ? new RepMovementAttribute(
+                    prop.LocationQuantizationLevel,
+                    prop.RotationQuantizationLevel,
+                    prop.VelocityQuantizationLevel)
+                : null;
+
+            NetFieldAttribute attribute = prop.IsHandle
+                ? (prop.MinimalParseMode is ParseMode handleMode
+                    ? new NetFieldExportHandleAttribute(prop.Handle, prop.RepLayoutType, handleMode)
+                    : new NetFieldExportHandleAttribute(prop.Handle, prop.RepLayoutType))
+                : (prop.MinimalParseMode is ParseMode exportMode
+                    ? new NetFieldExportAttribute(prop.ExportName ?? prop.PropertyName, prop.RepLayoutType, exportMode)
+                    : new NetFieldExportAttribute(prop.ExportName ?? prop.PropertyName, prop.RepLayoutType));
+
+            var netFieldInfo = new NetFieldInfo(
+                movementAttribute: movementAttribute,
+                attribute: attribute,
+                declaringType: generated.Type,
+                propertyName: prop.PropertyName,
+                propertyType: prop.PropertyType,
+                propertyInfo: null,
+                elementTypeId: elementTypeId,
+                defaultValue: prop.DefaultValue,
+                generatedSetter: prop.Setter,
+                onDynamicSetterCreated: prop.Setter is null ? () => RuntimeDynamicSetterCount++ : null);
+
+            if (!prop.IsHandle)
+            {
+                info.Properties.Add(prop.ExportName ?? prop.PropertyName, netFieldInfo);
+            }
+            else
+            {
+                info.UsesHandles = true;
+                info.Handles[prop.Handle] = netFieldInfo;
+            }
+        }
+    }
+
+    private static void AddGeneratedClassNetInfo(GeneratedNetFieldTypeMetadata generated, ClassNetCacheInfo info)
+    {
+        var properties = generated.ClassNetCacheProperties;
+        for (var i = 0; i < properties.Length; i++)
+        {
+            var prop = properties[i];
+            info.Properties[prop.Name] = new ClassNetCachePropertyInfo(
+                declaringType: generated.Type,
+                propertyName: prop.PropertyName,
+                propertyType: prop.PropertyType,
+                propertyInfo: null,
+                name: prop.Name,
+                pathName: prop.PathName,
+                enablePropertyChecksum: prop.EnablePropertyChecksum,
+                isFunction: prop.IsFunction,
+                isCustomStruct: prop.IsCustomStruct);
         }
     }
 
@@ -285,11 +448,16 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
             }
 
             var netFieldInfo = new NetFieldInfo(
-                MovementAttribute: property.GetCustomAttribute<RepMovementAttribute>(),
-                Attribute: attribute,
-                PropertyInfo: property,
-                ElementTypeId: elementTypeId,
-                DefaultValue: defaultValue);
+                movementAttribute: property.GetCustomAttribute<RepMovementAttribute>(),
+                attribute: attribute,
+                declaringType: property.DeclaringType ?? type,
+                propertyName: property.Name,
+                propertyType: property.PropertyType,
+                propertyInfo: property,
+                elementTypeId: elementTypeId,
+                defaultValue: defaultValue,
+                generatedSetter: null,
+                onDynamicSetterCreated: () => RuntimeDynamicSetterCount++);
 
             if (netFieldExportAttribute is not null)
             {
@@ -311,12 +479,15 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
             if (structAttribute is not null)
             {
                 info.Properties[structAttribute.Name] = new ClassNetCachePropertyInfo(
-                    PropertyInfo: property,
-                    Name: structAttribute.Name,
-                    PathName: structAttribute.PathName,
-                    EnablePropertyChecksum: structAttribute.EnablePropertyChecksum,
-                    IsFunction: structAttribute.IsFunction,
-                    IsCustomStruct: structAttribute.CustomStruct);
+                    declaringType: property.DeclaringType ?? type,
+                    propertyName: property.Name,
+                    propertyType: property.PropertyType,
+                    propertyInfo: property,
+                    name: structAttribute.Name,
+                    pathName: structAttribute.PathName,
+                    enablePropertyChecksum: structAttribute.EnablePropertyChecksum,
+                    isFunction: structAttribute.IsFunction,
+                    isCustomStruct: structAttribute.CustomStruct);
             }
         }
     }
@@ -365,30 +536,67 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
     }
 
     internal sealed class NetFieldInfo(
-        RepMovementAttribute? MovementAttribute,
-        NetFieldAttribute Attribute,
-        PropertyInfo PropertyInfo,
-        int? ElementTypeId,
-        object? DefaultValue)
+        RepMovementAttribute? movementAttribute,
+        NetFieldAttribute attribute,
+        Type declaringType,
+        string propertyName,
+        Type propertyType,
+        PropertyInfo? propertyInfo,
+        int? elementTypeId,
+        object? defaultValue,
+        Action<INetFieldExportGroup, object?>? generatedSetter,
+        Action? onDynamicSetterCreated)
     {
-        private readonly Lazy<Action<INetFieldExportGroup, object?>> _setter =
-            new(() => CreateSetter(PropertyInfo), LazyThreadSafetyMode.PublicationOnly);
+        private readonly Type _declaringType = declaringType;
+        private readonly string _propertyName = propertyName;
+        private PropertyInfo? _propertyInfo = propertyInfo;
+        private Action<INetFieldExportGroup, object?>? _setter = generatedSetter;
+        private readonly Action? _onDynamicSetterCreated = onDynamicSetterCreated;
 
-        public RepMovementAttribute? MovementAttribute { get; } = MovementAttribute;
-        public NetFieldAttribute Attribute { get; } = Attribute;
-        public PropertyInfo PropertyInfo { get; } = PropertyInfo;
-        public int? ElementTypeId { get; } = ElementTypeId;
-        public object? DefaultValue { get; } = DefaultValue;
-        public Action<INetFieldExportGroup, object?> SetMethod => _setter.Value;
+        public RepMovementAttribute? MovementAttribute { get; } = movementAttribute;
+        public NetFieldAttribute Attribute { get; } = attribute;
+        public Type PropertyType { get; } = propertyType;
+        public PropertyInfo PropertyInfo =>
+            _propertyInfo ??= _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
+                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found.");
+        public int? ElementTypeId { get; } = elementTypeId;
+        public object? DefaultValue { get; } = defaultValue;
+        public bool UsesGeneratedSetter { get; } = generatedSetter is not null;
+        public Action<INetFieldExportGroup, object?> SetMethod =>
+            _setter ??= CreateFallbackSetter();
+
+        private Action<INetFieldExportGroup, object?> CreateFallbackSetter()
+        {
+            _onDynamicSetterCreated?.Invoke();
+            return CreateSetter(PropertyInfo);
+        }
     }
 
-    internal sealed record ClassNetCachePropertyInfo(
-        PropertyInfo PropertyInfo,
-        string Name,
-        string PathName,
-        bool EnablePropertyChecksum,
-        bool IsFunction,
-        bool IsCustomStruct);
+    internal sealed class ClassNetCachePropertyInfo(
+        Type declaringType,
+        string propertyName,
+        Type propertyType,
+        PropertyInfo? propertyInfo,
+        string name,
+        string pathName,
+        bool enablePropertyChecksum,
+        bool isFunction,
+        bool isCustomStruct)
+    {
+        private readonly Type _declaringType = declaringType;
+        private readonly string _propertyName = propertyName;
+        private PropertyInfo? _propertyInfo = propertyInfo;
+
+        public Type PropertyType { get; } = propertyType;
+        public PropertyInfo PropertyInfo =>
+            _propertyInfo ??= _declaringType.GetProperty(_propertyName, BindingFlags.Instance | BindingFlags.Public)
+                ?? throw new InvalidOperationException($"Property '{_declaringType.FullName}.{_propertyName}' was not found.");
+        public string Name { get; } = name;
+        public string PathName { get; } = pathName;
+        public bool EnablePropertyChecksum { get; } = enablePropertyChecksum;
+        public bool IsFunction { get; } = isFunction;
+        public bool IsCustomStruct { get; } = isCustomStruct;
+    }
 
     internal sealed class ClassNetCacheInfo
     {

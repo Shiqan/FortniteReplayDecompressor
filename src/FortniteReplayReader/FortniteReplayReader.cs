@@ -171,6 +171,8 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         return (major, minor);
     }
 
+    protected override bool CanPrefetchReplayDataChunks => true;
+
     protected override ReplayParseSession CreateParseSession()
     {
         var (guidCache, fieldParser) = CreateSessionServices();
@@ -195,8 +197,7 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
     {
         ArgumentNullException.ThrowIfNull(stream);
 
-        using var archive = Unreal.Core.BinaryReader.FromStreamPooled(stream);
-        return ReadReplay(archive);
+        return ReadReplayFromStream(stream);
     }
 
     public FortniteReplay ReadReplay(ReadOnlyMemory<byte> replayBytes)
@@ -279,6 +280,9 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         var builder = ((FortniteParseSession)session).Builder;
         switch (exportGroup)
         {
+            case PlayerPawn pawn:
+                builder.UpdatePlayerPawn(channelIndex, pawn);
+                break;
             case GameState state:
                 builder.UpdateGameState(state);
                 break;
@@ -287,9 +291,6 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
                 break;
             case FortPlayerState state:
                 builder.UpdatePlayerState(channelIndex, state);
-                break;
-            case PlayerPawn pawn:
-                builder.UpdatePlayerPawn(channelIndex, pawn);
                 break;
             case SafeZoneIndicator safeZone:
                 builder.UpdateSafeZones(safeZone);

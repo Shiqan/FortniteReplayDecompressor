@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Unreal.Core.Models;
 using Unreal.Core.Models.Enums;
@@ -13,6 +15,8 @@ namespace Unreal.Core;
 public sealed class BinaryReader : FArchive
 {
     public ReadOnlyMemory<byte> Bytes;
+    private readonly byte[]? _byteArray;
+    private readonly int _byteOffset;
     private byte[]? _pooledBuffer;
     private readonly int _length;
     private int _position;
@@ -50,14 +54,19 @@ public sealed class BinaryReader : FArchive
             var bytes = GC.AllocateUninitializedArray<byte>(length);
             input.ReadExactly(bytes);
             Bytes = bytes;
+            _byteArray = bytes;
+            _byteOffset = 0;
             _length = length;
         }
         else
         {
             using var ms = new MemoryStream();
             input.CopyTo(ms);
-            Bytes = ms.ToArray();
-            _length = Bytes.Length;
+            var arr = ms.ToArray();
+            Bytes = arr;
+            _byteArray = arr;
+            _byteOffset = 0;
+            _length = arr.Length;
         }
         _position = 0;
     }
@@ -65,6 +74,11 @@ public sealed class BinaryReader : FArchive
     public BinaryReader(ReadOnlyMemory<byte> input)
     {
         Bytes = input;
+        if (MemoryMarshal.TryGetArray(input, out var seg))
+        {
+            _byteArray = seg.Array;
+            _byteOffset = seg.Offset;
+        }
         _length = Bytes.Length;
         _position = 0;
     }
@@ -76,6 +90,8 @@ public sealed class BinaryReader : FArchive
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, pooledBuffer.Length);
 
         Bytes = pooledBuffer.AsMemory(0, length);
+        _byteArray = pooledBuffer;
+        _byteOffset = 0;
         _pooledBuffer = returnToPool ? pooledBuffer : null;
         _length = length;
         _position = 0;
@@ -126,13 +142,55 @@ public sealed class BinaryReader : FArchive
 
     public BinaryReader(ReadOnlySpan<byte> input)
     {
-        Bytes = input.ToArray();
-        _length = Bytes.Length;
+        var arr = input.ToArray();
+        Bytes = arr;
+        _byteArray = arr;
+        _byteOffset = 0;
+        _length = arr.Length;
         _position = 0;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadMemoryBacking(int byteCount, [NotNullWhen(true)] out byte[]? array, out int offset)
+    {
+        if (_byteArray is { } arr && _position + byteCount <= _length)
+        {
+            array = arr;
+            offset = _byteOffset + _position;
+            _position += byteCount;
+            return true;
+        }
+
+        array = null;
+        offset = 0;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ushort ReadUInt16LE(byte[] array, int offset)
+    {
+        var v = Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), offset));
+        return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint ReadUInt32LE(byte[] array, int offset)
+    {
+        var v = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), offset));
+        return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong ReadUInt64LE(byte[] array, int offset)
+    {
+        var v = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), offset));
+        return BitConverter.IsLittleEndian ? v : BinaryPrimitives.ReverseEndianness(v);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override bool AtEnd() => _position >= _length;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override bool CanRead(int count) => _position + count < _length;
 
     public override T[] ReadArray<T>(Func<T> func1)
@@ -146,9 +204,25 @@ public sealed class BinaryReader : FArchive
         return arr;
     }
 
-    public override bool ReadBoolean() => Bytes.Span[_position++] != 0;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override bool ReadBoolean()
+    {
+        if (_byteArray is { } arr && (uint)_position < (uint)_length)
+        {
+            return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(arr), _byteOffset + _position++) != 0;
+        }
+        return Bytes.Span[_position++] != 0;
+    }
 
-    public override byte ReadByte() => Bytes.Span[_position++];
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override byte ReadByte()
+    {
+        if (_byteArray is { } arr && (uint)_position < (uint)_length)
+        {
+            return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(arr), _byteOffset + _position++);
+        }
+        return Bytes.Span[_position++];
+    }
 
     public override T ReadByteAsEnum<T>()
     {
@@ -156,8 +230,16 @@ public sealed class BinaryReader : FArchive
         return Unsafe.As<byte, T>(ref b);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override ReadOnlySpan<byte> ReadBytes(int byteCount)
     {
+        if (_byteArray is { } arr && (uint)byteCount <= (uint)(_length - _position))
+        {
+            var span = new ReadOnlySpan<byte>(arr, _byteOffset + _position, byteCount);
+            _position += byteCount;
+            return span;
+        }
+
         var result = Bytes.Span.Slice(_position, byteCount);
         _position += byteCount;
         return result;
@@ -248,15 +330,29 @@ public sealed class BinaryReader : FArchive
 
     public override string ReadGUID(int size) => ReadBytesToString(size);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override short ReadInt16()
     {
+        if (_byteArray is { } arr && (uint)_position + 2U <= (uint)_length)
+        {
+            var v = (short)ReadUInt16LE(arr, _byteOffset + _position);
+            _position += 2;
+            return v;
+        }
         var result = BinaryPrimitives.ReadInt16LittleEndian(Bytes.Span.Slice(_position, 2));
         _position += 2;
         return result;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override int ReadInt32()
     {
+        if (_byteArray is { } arr && (uint)_position + 4U <= (uint)_length)
+        {
+            var v = (int)ReadUInt32LE(arr, _byteOffset + _position);
+            _position += 4;
+            return v;
+        }
         var result = BinaryPrimitives.ReadInt32LittleEndian(Bytes.Span.Slice(_position, 4));
         _position += 4;
         return result;
@@ -264,15 +360,41 @@ public sealed class BinaryReader : FArchive
 
     public override bool ReadInt32AsBoolean() => ReadUInt32() >= 1;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override long ReadInt64()
     {
+        if (_byteArray is { } arr && (uint)_position + 8U <= (uint)_length)
+        {
+            var v = (long)ReadUInt64LE(arr, _byteOffset + _position);
+            _position += 8;
+            return v;
+        }
         var result = BinaryPrimitives.ReadInt64LittleEndian(Bytes.Span.Slice(_position, 8));
         _position += 8;
         return result;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override uint ReadIntPacked()
     {
+        if (_byteArray is { } arr)
+        {
+            uint val = 0;
+            var pos = _position;
+            var offset = _byteOffset;
+            ref var baseRef = ref MemoryMarshal.GetArrayDataReference(arr);
+            for (var shift = 0; pos < _length && shift < 35; shift += 7)
+            {
+                var nextByte = Unsafe.Add(ref baseRef, offset + pos++);
+                val |= (uint)(nextByte >> 1) << shift;
+                if ((nextByte & 1) == 0)
+                {
+                    _position = pos;
+                    return val;
+                }
+            }
+        }
+
         uint value = 0;
         byte count = 0;
         var remaining = true;
@@ -288,17 +410,32 @@ public sealed class BinaryReader : FArchive
         return value;
     }
 
-    public override sbyte ReadSByte() => (sbyte)Bytes.Span[_position++];
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override sbyte ReadSByte() => (sbyte)ReadByte();
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override float ReadSingle()
     {
+        if (_byteArray is { } arr && (uint)_position + 4U <= (uint)_length)
+        {
+            var v = BitConverter.UInt32BitsToSingle(ReadUInt32LE(arr, _byteOffset + _position));
+            _position += 4;
+            return v;
+        }
         var result = BinaryPrimitives.ReadSingleLittleEndian(Bytes.Span.Slice(_position, 4));
         _position += 4;
         return result;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override double ReadDouble()
     {
+        if (_byteArray is { } arr && (uint)_position + 8U <= (uint)_length)
+        {
+            var v = BitConverter.UInt64BitsToDouble(ReadUInt64LE(arr, _byteOffset + _position));
+            _position += 8;
+            return v;
+        }
         var result = BinaryPrimitives.ReadDoubleLittleEndian(Bytes.Span.Slice(_position, 8));
         _position += 8;
         return result;
@@ -315,15 +452,29 @@ public sealed class BinaryReader : FArchive
         return arr;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override ushort ReadUInt16()
     {
+        if (_byteArray is { } arr && (uint)_position + 2U <= (uint)_length)
+        {
+            var v = ReadUInt16LE(arr, _byteOffset + _position);
+            _position += 2;
+            return v;
+        }
         var result = BinaryPrimitives.ReadUInt16LittleEndian(Bytes.Span.Slice(_position, 2));
         _position += 2;
         return result;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override uint ReadUInt32()
     {
+        if (_byteArray is { } arr && (uint)_position + 4U <= (uint)_length)
+        {
+            var v = ReadUInt32LE(arr, _byteOffset + _position);
+            _position += 4;
+            return v;
+        }
         var result = BinaryPrimitives.ReadUInt32LittleEndian(Bytes.Span.Slice(_position, 4));
         _position += 4;
         return result;
@@ -337,8 +488,15 @@ public sealed class BinaryReader : FArchive
         return Unsafe.As<uint, T>(ref val);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override ulong ReadUInt64()
     {
+        if (_byteArray is { } arr && (uint)_position + 8U <= (uint)_length)
+        {
+            var v = ReadUInt64LE(arr, _byteOffset + _position);
+            _position += 8;
+            return v;
+        }
         var result = BinaryPrimitives.ReadUInt64LittleEndian(Bytes.Span.Slice(_position, 8));
         _position += 8;
         return result;

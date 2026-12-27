@@ -5,6 +5,10 @@
 /// </summary>
 public sealed record FVector(double X, double Y, double Z)
 {
+    internal static readonly FVector ZeroBits1Scale1 = new(0, 0, 0) { Bits = 1, ScaleFactor = 1 };
+    internal static readonly FVector ZeroBits1Scale10 = new(0, 0, 0) { Bits = 1, ScaleFactor = 10 };
+    internal static readonly FVector ZeroBits1Scale100 = new(0, 0, 0) { Bits = 1, ScaleFactor = 100 };
+
     public int ScaleFactor { get; init; }
     public int Bits { get; init; }
 

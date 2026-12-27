@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -62,6 +63,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected readonly INetFieldTypeRegistry? _netFieldTypeRegistry;
     private readonly INetGuidCache? _fallbackGuidCache;
     private readonly INetFieldParser? _fallbackFieldParser;
+    private readonly bool _useDirectPacketPipeline;
     private readonly ConcurrentQueue<ReplayParseSession> _sessionPool = new();
     private int _pooledSessionCount;
     private const int MaxPooledSessions = 16;
@@ -149,6 +151,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
         internal int InPacketId { get; set; }
         internal DataBunch? PartialBunch { get; set; }
+        internal byte[] PartialBunchBuffer { get; set; } = new byte[4096];
+        internal int PartialBunchByteLength { get; set; }
+        internal NetBitReader PartialBunchReader { get; } = new();
+        internal byte[] PartialChunkBuffer { get; set; } = new byte[4096];
+        internal NetBitReader PartialChunkReader { get; } = new();
+        internal DataBunch PartialBunchScratch { get; } = new();
 
         // Allocated once per replay session
         internal DataBunch CurrentBunch { get; } = new();
@@ -187,6 +195,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             BunchIndex = 0;
             InPacketId = 0;
             PartialBunch = null;
+            PartialBunchByteLength = 0;
             CurrentTimeSeconds = 0;
 
             NetGuidCache.Cleanup();
@@ -232,6 +241,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         _logger = logger;
         _parseMode = mode;
         _netFieldTypeRegistry = NetFieldTypeRegistry.FromAssemblies([typeof(ReplayReader<>).Assembly, GetType().Assembly], mode, ignoredExportGroups);
+        _useDirectPacketPipeline = !HasPacketDispatchOverrides();
     }
 
     protected ReplayReader(
@@ -245,6 +255,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         _logger = logger;
         _parseMode = options.Value.ParseMode;
         _netFieldTypeRegistry = netFieldTypeRegistry;
+        _useDirectPacketPipeline = !HasPacketDispatchOverrides();
     }
 
     protected ReplayReader(
@@ -261,9 +272,60 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         _parseMode = options.Value.ParseMode;
         _fallbackGuidCache = netGuidCache;
         _fallbackFieldParser = netFieldParser;
+        _useDirectPacketPipeline = !HasPacketDispatchOverrides();
+    }
+
+    private bool HasPacketDispatchOverrides()
+    {
+        var baseType = typeof(ReplayReader<T>);
+        var derivedType = GetType();
+        if (derivedType == baseType)
+        {
+            return false;
+        }
+
+        foreach (var method in derivedType.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+        {
+            if (method.DeclaringType == baseType || method.GetBaseDefinition().DeclaringType != baseType)
+            {
+                continue;
+            }
+
+            switch (method.Name)
+            {
+                case nameof(ReadDemoFrameIntoPlaybackPackets):
+                case nameof(ReadPacket):
+                case nameof(ReceivedRawPacket):
+                case nameof(ReceivedPacket):
+                case nameof(ReceivedRawBunch):
+                case nameof(ReceivedNextBunch):
+                case nameof(ReceivedSequencedBunch):
+                case nameof(ReceivedActorBunch):
+                case nameof(ProcessBunch):
+                case nameof(ReadContentBlockPayload):
+                case nameof(ReadContentBlockHeader):
+                case nameof(ReceivedReplicatorBunch):
+                case nameof(ReceiveProperties):
+                case nameof(ReadFieldHeaderAndPayload):
+                case nameof(ReceiveCustomProperty):
+                case nameof(ReceiveCustomDeltaProperty):
+                case nameof(NetDeltaSerialize):
+                case nameof(ReceivedRPC):
+                case nameof(ReceiveExternalData):
+                case nameof(ReceiveNetGUIDBunch):
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     protected virtual bool CanPoolParseSessions => _netFieldTypeRegistry is not null;
+
+    /// <summary>
+    /// Indicates whether <see cref="DecryptBuffer"/> and <see cref="Decompress"/> are thread-safe to prefetch one <see cref="ReplayChunkType.ReplayData"/> chunk ahead while the current chunk is parsed.
+    /// </summary>
+    protected virtual bool CanPrefetchReplayDataChunks => false;
 
     /// <summary>
     /// Creates an isolated <see cref="ReplayParseSession"/> for a single <see cref="ReadReplay(FArchive)"/> invocation.
@@ -385,6 +447,42 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         {
             var replayVersion = await ReadReplayInfoAsync(stream, session, cancellationToken).ConfigureAwait(false);
             await ReadReplayChunksAsync(stream, replayVersion, session, cancellationToken).ConfigureAwait(false);
+            return FinalizeReplay(session);
+        }
+        finally
+        {
+            ReleaseParseSession(session);
+        }
+    }
+
+    /// <summary>
+    /// Synchronously reads and parses a replay from <paramref name="stream"/>.
+    /// Uses a zero-copy in-memory path when <paramref name="stream"/> is a <see cref="MemoryStream"/> exposing its buffer,
+    /// and otherwise streams one chunk at a time using pooled buffers without buffering skipped chunks such as checkpoints.
+    /// </summary>
+    protected internal T ReadReplayFromStream(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+
+        if (stream is MemoryStream existingMemoryStream && existingMemoryStream.TryGetBuffer(out ArraySegment<byte> buffer))
+        {
+            var position = (int)existingMemoryStream.Position;
+            if (position >= existingMemoryStream.Length)
+            {
+                using var emptyArchive = new BinaryReader(ReadOnlyMemory<byte>.Empty);
+                return ReadReplay(emptyArchive);
+            }
+
+            using var memoryArchive = new BinaryReader(buffer.AsMemory(position, (int)(existingMemoryStream.Length - position)));
+            return ReadReplay(memoryArchive);
+        }
+
+        var session = AcquireParseSession();
+
+        try
+        {
+            var replayVersion = ReadReplayInfoFromStream(stream, session);
+            ReadReplayChunksFromStream(stream, replayVersion, session);
             return FinalizeReplay(session);
         }
         finally
@@ -739,6 +837,370 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
     }
 
+    private void ReadReplayChunksFromStream(
+        Stream stream,
+        ReplayVersionHistory replayVersion,
+        ReplayParseSession session)
+    {
+        Span<byte> headerBuffer = stackalloc byte[8];
+        byte[]? chunkBuffer = null;
+        try
+        {
+            NetworkReplayVersion? networkReplayVersion = null;
+            long offset = 0;
+
+            while (true)
+            {
+                var bytesRead = stream.ReadAtLeast(headerBuffer, minimumBytes: 8, throwOnEndOfStream: false);
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
+                if (bytesRead < 8)
+                {
+                    throw new EndOfStreamException($"Truncated replay chunk header at offset {offset}: expected 8 bytes, read {bytesRead} bytes.");
+                }
+
+                var chunkType = (ReplayChunkType)BinaryPrimitives.ReadUInt32LittleEndian(headerBuffer[..4]);
+                var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(headerBuffer.Slice(4, 4));
+                offset += 8;
+
+                if (chunkSize <= 0)
+                {
+                    _logger?.LogError("Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}. Stopping the parsing...", chunkSize, chunkType, offset);
+                    throw new InvalidReplayException($"Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}.");
+                }
+
+                if (stream.CanSeek && chunkSize > stream.Length - stream.Position)
+                {
+                    throw new EndOfStreamException($"Truncated replay chunk ({chunkType}) at offset {offset}: expected {chunkSize} bytes, remaining {stream.Length - stream.Position} bytes.");
+                }
+
+                var shouldParse =
+                    (chunkType == ReplayChunkType.ReplayData && _parseMode > ParseMode.EventsOnly) ||
+                    chunkType == ReplayChunkType.Event ||
+                    chunkType == ReplayChunkType.Header;
+
+                if (!shouldParse)
+                {
+                    SkipBytesFromStream(stream, chunkSize);
+                    offset += chunkSize;
+                    continue;
+                }
+
+                var requiresOwnedBuffer =
+                    chunkType == ReplayChunkType.ReplayData &&
+                    !session.Replay.Info.IsCompressed &&
+                    !session.Replay.Info.IsEncrypted;
+
+                if (requiresOwnedBuffer)
+                {
+                    var ownedBuffer = new byte[chunkSize];
+                    stream.ReadExactly(ownedBuffer);
+                    networkReplayVersion = ProcessReplayChunk(ownedBuffer, chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
+                }
+                else
+                {
+                    if (chunkBuffer is null || chunkBuffer.Length < chunkSize)
+                    {
+                        if (chunkBuffer is not null)
+                        {
+                            ArrayPool<byte>.Shared.Return(chunkBuffer);
+                        }
+
+                        chunkBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+                    }
+
+                    stream.ReadExactly(chunkBuffer.AsSpan(0, chunkSize));
+                    if (chunkType == ReplayChunkType.ReplayData
+                        && CanPrefetchReplayDataChunks
+                        && (session.Replay.Info.IsCompressed || session.Replay.Info.IsEncrypted))
+                    {
+                        using var preparedFirst = PrepareReplayDataArchive(
+                            chunkBuffer.AsMemory(0, chunkSize),
+                            chunkSize,
+                            replayVersion,
+                            networkReplayVersion,
+                            session);
+                        ReadPrefetchedReplayChunksFromStream(
+                            stream,
+                            replayVersion,
+                            networkReplayVersion,
+                            offset + chunkSize,
+                            preparedFirst,
+                            session);
+                        break;
+                    }
+
+                    networkReplayVersion = ProcessReplayChunk(chunkBuffer.AsMemory(0, chunkSize), chunkType, chunkSize, offset, replayVersion, networkReplayVersion, session);
+                }
+
+                offset += chunkSize;
+            }
+        }
+        finally
+        {
+            if (chunkBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(chunkBuffer);
+            }
+        }
+    }
+
+    private FArchive PrepareReplayDataArchive(
+        ReadOnlyMemory<byte> chunkMemory,
+        int fallbackChunkSize,
+        ReplayVersionHistory replayVersion,
+        NetworkReplayVersion? networkReplayVersion,
+        ReplayParseSession session)
+    {
+        using var archive = new BinaryReader(chunkMemory)
+        {
+            ReplayVersion = replayVersion,
+            EngineNetworkVersion = session.Replay.Header.EngineNetworkVersion,
+            NetworkVersion = session.Replay.Header.NetworkVersion,
+            ReplayHeaderFlags = session.Replay.Header.Flags,
+            NetworkReplayVersion = networkReplayVersion
+        };
+
+        ReplayDataInfo info;
+        if (archive.ReplayVersion.HasFlag(ReplayVersionHistory.HISTORY_STREAM_CHUNK_TIMES))
+        {
+            info = new ReplayDataInfo(
+                Start: archive.ReadUInt32(),
+                End: archive.ReadUInt32(),
+                Length: (int)archive.ReadUInt32());
+        }
+        else
+        {
+            info = new ReplayDataInfo(0, 0, fallbackChunkSize);
+        }
+
+        if (archive.ReplayVersion.HasFlag(ReplayVersionHistory.HISTORY_ENCRYPTION))
+        {
+            archive.ReadInt32();
+        }
+
+        using var decrypted = DecryptBuffer(archive, info.Length, session);
+        var binaryArchive = Decompress(decrypted, session);
+        binaryArchive.NetworkReplayVersion = networkReplayVersion;
+        return binaryArchive;
+    }
+
+    private readonly struct PrefetchedChunk
+    {
+        public readonly bool IsEof;
+        public readonly ReplayChunkType ChunkType;
+        public readonly int ChunkSize;
+        public readonly long ChunkOffset;
+        public readonly long NextOffset;
+        public readonly FArchive? PreparedArchive;
+        public readonly byte[]? RawPooledBuffer;
+
+        private PrefetchedChunk(
+            bool isEof,
+            ReplayChunkType chunkType,
+            int chunkSize,
+            long chunkOffset,
+            long nextOffset,
+            FArchive? preparedArchive,
+            byte[]? rawPooledBuffer)
+        {
+            IsEof = isEof;
+            ChunkType = chunkType;
+            ChunkSize = chunkSize;
+            ChunkOffset = chunkOffset;
+            NextOffset = nextOffset;
+            PreparedArchive = preparedArchive;
+            RawPooledBuffer = rawPooledBuffer;
+        }
+
+        public static PrefetchedChunk Eof => new(true, default, 0, 0, 0, null, null);
+
+        public static PrefetchedChunk ForReplayData(long nextOffset, FArchive preparedArchive) =>
+            new(false, ReplayChunkType.ReplayData, 0, 0, nextOffset, preparedArchive, null);
+
+        public static PrefetchedChunk ForRaw(ReplayChunkType chunkType, int chunkSize, long chunkOffset, long nextOffset, byte[] rawPooledBuffer) =>
+            new(false, chunkType, chunkSize, chunkOffset, nextOffset, null, rawPooledBuffer);
+
+        public void Dispose()
+        {
+            PreparedArchive?.Dispose();
+            if (RawPooledBuffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(RawPooledBuffer);
+            }
+        }
+    }
+
+    private PrefetchedChunk PrefetchNextChunk(
+        Stream stream,
+        ReplayVersionHistory replayVersion,
+        NetworkReplayVersion? networkReplayVersion,
+        ReplayParseSession session,
+        long offset)
+    {
+        Span<byte> headerBuffer = stackalloc byte[8];
+        while (true)
+        {
+            var bytesRead = stream.ReadAtLeast(headerBuffer, minimumBytes: 8, throwOnEndOfStream: false);
+            if (bytesRead == 0)
+            {
+                return PrefetchedChunk.Eof;
+            }
+
+            if (bytesRead < 8)
+            {
+                throw new EndOfStreamException($"Truncated replay chunk header at offset {offset}: expected 8 bytes, read {bytesRead} bytes.");
+            }
+
+            var chunkType = (ReplayChunkType)BinaryPrimitives.ReadUInt32LittleEndian(headerBuffer[..4]);
+            var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(headerBuffer.Slice(4, 4));
+            offset += 8;
+
+            if (chunkSize <= 0)
+            {
+                _logger?.LogError("Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}. Stopping the parsing...", chunkSize, chunkType, offset);
+                throw new InvalidReplayException($"Invalid chunk size ({chunkSize} for chunk {chunkType}) at offset {offset}.");
+            }
+
+            if (stream.CanSeek && chunkSize > stream.Length - stream.Position)
+            {
+                throw new EndOfStreamException($"Truncated replay chunk ({chunkType}) at offset {offset}: expected {chunkSize} bytes, remaining {stream.Length - stream.Position} bytes.");
+            }
+
+            var shouldParse =
+                (chunkType == ReplayChunkType.ReplayData && _parseMode > ParseMode.EventsOnly) ||
+                chunkType == ReplayChunkType.Event ||
+                chunkType == ReplayChunkType.Header;
+
+            if (!shouldParse)
+            {
+                SkipBytesFromStream(stream, chunkSize);
+                offset += chunkSize;
+                continue;
+            }
+
+            var rawBuffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+            try
+            {
+                stream.ReadExactly(rawBuffer.AsSpan(0, chunkSize));
+                if (chunkType == ReplayChunkType.ReplayData)
+                {
+                    var prepared = PrepareReplayDataArchive(
+                        rawBuffer.AsMemory(0, chunkSize),
+                        chunkSize,
+                        replayVersion,
+                        networkReplayVersion,
+                        session);
+                    ArrayPool<byte>.Shared.Return(rawBuffer);
+                    rawBuffer = null;
+                    return PrefetchedChunk.ForReplayData(offset + chunkSize, prepared);
+                }
+
+                var rawResult = PrefetchedChunk.ForRaw(chunkType, chunkSize, offset, offset + chunkSize, rawBuffer);
+                rawBuffer = null;
+                return rawResult;
+            }
+            finally
+            {
+                if (rawBuffer is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rawBuffer);
+                }
+            }
+        }
+    }
+
+    private void ReadPrefetchedReplayChunksFromStream(
+        Stream stream,
+        ReplayVersionHistory replayVersion,
+        NetworkReplayVersion? networkReplayVersion,
+        long nextOffset,
+        FArchive firstReplayDataArchive,
+        ReplayParseSession session)
+    {
+        var currentArchive = firstReplayDataArchive;
+        Task<PrefetchedChunk>? prefetchTask = Task.Run(
+            () => PrefetchNextChunk(stream, replayVersion, networkReplayVersion, session, nextOffset));
+
+        try
+        {
+            while (!currentArchive.AtEnd())
+            {
+                ReadDemoFrameIntoPlaybackPackets(currentArchive, session);
+            }
+
+            session.ReplayDataIndex++;
+
+            while (prefetchTask is not null)
+            {
+                var next = prefetchTask.GetAwaiter().GetResult();
+                prefetchTask = null;
+
+                if (next.IsEof)
+                {
+                    break;
+                }
+
+                if (next.PreparedArchive is { } prepared)
+                {
+                    var upcomingOffset = next.NextOffset;
+                    prefetchTask = Task.Run(
+                        () => PrefetchNextChunk(stream, replayVersion, networkReplayVersion, session, upcomingOffset));
+
+                    using (prepared)
+                    {
+                        prepared.NetworkReplayVersion = networkReplayVersion;
+                        while (!prepared.AtEnd())
+                        {
+                            ReadDemoFrameIntoPlaybackPackets(prepared, session);
+                        }
+
+                        session.ReplayDataIndex++;
+                    }
+                }
+                else
+                {
+                    var rawBuffer = next.RawPooledBuffer!;
+                    try
+                    {
+                        networkReplayVersion = ProcessReplayChunk(
+                            rawBuffer.AsMemory(0, next.ChunkSize),
+                            next.ChunkType,
+                            next.ChunkSize,
+                            next.ChunkOffset,
+                            replayVersion,
+                            networkReplayVersion,
+                            session);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rawBuffer);
+                    }
+
+                    var upcomingOffset = next.NextOffset;
+                    prefetchTask = Task.Run(
+                        () => PrefetchNextChunk(stream, replayVersion, networkReplayVersion, session, upcomingOffset));
+                }
+            }
+        }
+        finally
+        {
+            if (prefetchTask is not null)
+            {
+                try
+                {
+                    prefetchTask.GetAwaiter().GetResult().Dispose();
+                }
+                catch
+                {
+                }
+            }
+        }
+    }
+
     private NetworkReplayVersion? ProcessReplayChunk(
         ReadOnlyMemory<byte> chunkMemory,
         ReplayChunkType chunkType,
@@ -967,10 +1429,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         session.PacketReader.EngineNetworkVersion = header.EngineNetworkVersion;
         session.PacketReader.NetworkVersion = header.NetworkVersion;
         session.PacketReader.ReplayHeaderFlags = header.Flags;
+        session.PacketReader.NetworkReplayVersion = archive.NetworkReplayVersion;
 
         session.ExportReader.EngineNetworkVersion = header.EngineNetworkVersion;
         session.ExportReader.NetworkVersion = header.NetworkVersion;
         session.ExportReader.ReplayHeaderFlags = header.Flags;
+        session.ExportReader.NetworkReplayVersion = archive.NetworkReplayVersion;
 
         session.CmdReader.EngineNetworkVersion = header.EngineNetworkVersion;
         session.CmdReader.NetworkVersion = header.NetworkVersion;
@@ -1225,28 +1689,235 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         var buffer = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            await stream.ReadExactlyAsync(buffer.AsMemory(0, byteCount), cancellationToken).ConfigureAwait(false);
-            ReadOnlySpan<byte> bytes = buffer.AsSpan(0, byteCount);
-            if (!isUnicode)
-            {
-                if (bytes.Length > 0 && bytes[^1] == 0)
-                {
-                    bytes = bytes[..^1];
-                }
-
-                return Encoding.Default.GetString(bytes).Trim(' ');
-            }
-
-            if (bytes.Length >= 2 && bytes[^1] == 0 && bytes[^2] == 0)
-            {
-                bytes = bytes[..^2];
-            }
-
-            return Encoding.Unicode.GetString(bytes).Trim(' ');
+            return await ReadFStringAsyncDecode(buffer, byteCount, isUnicode, stream, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private ReplayVersionHistory ReadReplayInfoFromStream(Stream stream, ReplayParseSession session)
+    {
+        Span<byte> scratch = stackalloc byte[8];
+        var magicNumber = ReadUInt32FromStream(stream, scratch);
+        if (magicNumber != FileMagic)
+        {
+            _logger?.LogError("Invalid replay file, expected file magic {ExpectedMagic}, found {ActualMagic}", FileMagic, magicNumber);
+            throw new InvalidReplayException("Invalid replay file");
+        }
+
+        var fileVersion = (ReplayVersionHistory)ReadUInt32FromStream(stream, scratch);
+        if (fileVersion > ReplayVersionHistory.LATEST)
+        {
+            _logger?.LogWarning("Found unexpected ReplayVersionHistory: {FileVersion}", fileVersion);
+        }
+
+        if (fileVersion >= ReplayVersionHistory.HISTORY_CUSTOM_VERSIONS)
+        {
+            var customVersionCount = ReadInt32FromStream(stream, scratch);
+            if (customVersionCount < 0)
+            {
+                throw new InvalidReplayException($"Invalid custom version count: {customVersionCount}");
+            }
+
+            SkipBytesFromStream(stream, (long)customVersionCount * 20);
+        }
+
+        var lengthInMs = ReadUInt32FromStream(stream, scratch);
+        var networkVersion = ReadUInt32FromStream(stream, scratch);
+        var changelist = ReadUInt32FromStream(stream, scratch);
+        var friendlyName = ReadFStringFromStream(stream, scratch);
+        var isLive = ReadUInt32FromStream(stream, scratch) >= 1u;
+        DateTime timestamp = default;
+        var isCompressed = false;
+        var isEncrypted = false;
+        ReadOnlyMemory<byte> encryptionKey = default;
+
+        if (fileVersion >= ReplayVersionHistory.HISTORY_RECORDED_TIMESTAMP)
+        {
+            timestamp = DateTime.FromBinary(ReadInt64FromStream(stream, scratch));
+        }
+
+        if (fileVersion >= ReplayVersionHistory.HISTORY_COMPRESSION)
+        {
+            isCompressed = ReadUInt32FromStream(stream, scratch) >= 1u;
+        }
+
+        if (fileVersion >= ReplayVersionHistory.HISTORY_ENCRYPTION)
+        {
+            isEncrypted = ReadUInt32FromStream(stream, scratch) >= 1u;
+            var size = ReadUInt32FromStream(stream, scratch);
+            if (size > int.MaxValue)
+            {
+                throw new InvalidReplayException($"Invalid encryption key length: {size}");
+            }
+
+            if (size > 0)
+            {
+                if (stream.CanSeek && size > stream.Length - stream.Position)
+                {
+                    throw new EndOfStreamException($"Truncated encryption key: expected {size} bytes, remaining {stream.Length - stream.Position} bytes.");
+                }
+
+                var keyBuffer = new byte[(int)size];
+                stream.ReadExactly(keyBuffer);
+                encryptionKey = keyBuffer;
+            }
+            else
+            {
+                encryptionKey = Array.Empty<byte>();
+            }
+        }
+
+        var info = new ReplayInfo
+        {
+            FileVersion = fileVersion,
+            LengthInMs = lengthInMs,
+            NetworkVersion = networkVersion,
+            Changelist = changelist,
+            FriendlyName = friendlyName,
+            IsLive = isLive,
+            Timestamp = timestamp,
+            IsCompressed = isCompressed,
+            IsEncrypted = isEncrypted,
+            EncryptionKey = encryptionKey
+        };
+
+        if (!info.IsLive && info.IsEncrypted && info.EncryptionKey.Length == 0)
+        {
+            _logger?.LogError("ReadReplayInfo: Completed replay is marked encrypted but has no key!");
+            throw new InvalidReplayException("Completed replay is marked encrypted but has no key!");
+        }
+
+        if (info.IsLive && info.IsEncrypted)
+        {
+            _logger?.LogError("ReadReplayInfo: Replay is marked encrypted but not yet marked as completed!");
+            throw new InvalidReplayException("Replay is marked encrypted but not yet marked as completed!");
+        }
+
+        session.Replay.Info = info;
+        return fileVersion;
+    }
+
+    private static uint ReadUInt32FromStream(Stream stream, Span<byte> scratch)
+    {
+        var slice = scratch[..4];
+        stream.ReadExactly(slice);
+        return BinaryPrimitives.ReadUInt32LittleEndian(slice);
+    }
+
+    private static int ReadInt32FromStream(Stream stream, Span<byte> scratch)
+    {
+        var slice = scratch[..4];
+        stream.ReadExactly(slice);
+        return BinaryPrimitives.ReadInt32LittleEndian(slice);
+    }
+
+    private static long ReadInt64FromStream(Stream stream, Span<byte> scratch)
+    {
+        stream.ReadExactly(scratch);
+        return BinaryPrimitives.ReadInt64LittleEndian(scratch);
+    }
+
+    private static string ReadFStringFromStream(Stream stream, Span<byte> scratch)
+    {
+        var length = ReadInt32FromStream(stream, scratch);
+        if (length == 0)
+        {
+            return string.Empty;
+        }
+
+        var isUnicode = length < 0;
+        var byteCountLong = isUnicode ? -2L * length : length;
+        if (byteCountLong <= 0 || byteCountLong > int.MaxValue)
+        {
+            throw new InvalidReplayException($"Invalid FString length: {length}");
+        }
+
+        var byteCount = (int)byteCountLong;
+        if (stream.CanSeek && byteCount > stream.Length - stream.Position)
+        {
+            throw new EndOfStreamException($"Truncated FString: expected {byteCount} bytes, remaining {stream.Length - stream.Position} bytes.");
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            var bytes = buffer.AsSpan(0, byteCount);
+            stream.ReadExactly(bytes);
+            return DecodeFString(bytes, isUnicode);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static string DecodeFString(ReadOnlySpan<byte> bytes, bool isUnicode)
+    {
+        if (!isUnicode)
+        {
+            if (bytes.Length > 0 && bytes[^1] == 0)
+            {
+                bytes = bytes[..^1];
+            }
+
+            return Encoding.Default.GetString(bytes).Trim(' ');
+        }
+
+        if (bytes.Length >= 2 && bytes[^1] == 0 && bytes[^2] == 0)
+        {
+            bytes = bytes[..^2];
+        }
+
+        return Encoding.Unicode.GetString(bytes).Trim(' ');
+    }
+
+    private static async Task<string> ReadFStringAsyncDecode(
+        byte[] buffer,
+        int byteCount,
+        bool isUnicode,
+        Stream stream,
+        CancellationToken cancellationToken)
+    {
+        await stream.ReadExactlyAsync(buffer.AsMemory(0, byteCount), cancellationToken).ConfigureAwait(false);
+        return DecodeFString(buffer.AsSpan(0, byteCount), isUnicode);
+    }
+
+    private static void SkipBytesFromStream(Stream stream, long byteCount)
+    {
+        if (byteCount <= 0)
+        {
+            return;
+        }
+
+        if (stream.CanSeek)
+        {
+            var remaining = stream.Length - stream.Position;
+            if (byteCount > remaining)
+            {
+                throw new EndOfStreamException($"Unexpected end of stream while skipping {byteCount} bytes (remaining {remaining} bytes).");
+            }
+
+            stream.Seek(byteCount, SeekOrigin.Current);
+            return;
+        }
+
+        var skipBuffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(byteCount, 8192));
+        try
+        {
+            var remaining = byteCount;
+            while (remaining > 0)
+            {
+                var toRead = (int)Math.Min(remaining, skipBuffer.Length);
+                stream.ReadExactly(skipBuffer.AsSpan(0, toRead));
+                remaining -= toRead;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(skipBuffer);
         }
     }
 
@@ -1310,7 +1981,40 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L3338
-        ReceivedRawPacket(archive.ReadMemory(bufferSize), session);
+        if (archive is BinaryReader binaryArchive && binaryArchive.TryReadMemoryBacking(bufferSize, out var arr, out var off))
+        {
+            ReceivedRawPacketDirect(arr, off, bufferSize, session);
+        }
+        else
+        {
+            ReceivedRawPacket(archive.ReadMemory(bufferSize), session);
+        }
+
+        return PacketState.Success;
+    }
+
+    private PacketState ReadPacketDirect(BinaryReader archive, ReplayParseSession session)
+    {
+        var bufferSize = archive.ReadInt32();
+        if (bufferSize == 0)
+        {
+            return PacketState.End;
+        }
+        else if ((uint)bufferSize > 2048U)
+        {
+            _logger?.LogWarning(bufferSize < 0 ? "ReadPacket: OutBufferSize < 0" : "ReadPacket: OutBufferSize > 2048");
+            return PacketState.Error;
+        }
+
+        if (archive.TryReadMemoryBacking(bufferSize, out var arr, out var off))
+        {
+            ReceivedRawPacketDirect(arr, off, bufferSize, session);
+        }
+        else
+        {
+            ReceivedRawPacket(archive.ReadMemory(bufferSize), session);
+        }
+
         return PacketState.Success;
     }
 
@@ -1579,21 +2283,37 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         var @continue = true;
-        while (@continue)
+        var hasLevelStreamingFixes = archive.HasLevelStreamingFixes();
+        if (_useDirectPacketPipeline && archive is BinaryReader binaryArchive)
         {
-            if (archive.HasLevelStreamingFixes())
+            while (@continue)
             {
-                // seenLevelIndex
-                archive.ReadIntPacked();
-            }
+                if (hasLevelStreamingFixes)
+                {
+                    binaryArchive.ReadIntPacked();
+                }
 
-            @continue = ReadPacket(archive, session) switch
+                @continue = ReadPacketDirect(binaryArchive, session) == PacketState.Success;
+            }
+        }
+        else
+        {
+            while (@continue)
             {
-                PacketState.End => false,
-                PacketState.Error => false,
-                PacketState.Success => true,
-                _ => false
-            };
+                if (hasLevelStreamingFixes)
+                {
+                    // seenLevelIndex
+                    archive.ReadIntPacked();
+                }
+
+                @continue = ReadPacket(archive, session) switch
+                {
+                    PacketState.End => false,
+                    PacketState.Error => false,
+                    PacketState.Success => true,
+                    _ => false
+                };
+            }
         }
     }
 
@@ -1657,31 +2377,31 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         => InternalLoadObject(archive, isExportingNetGUIDBunch, DefaultSession, internalLoadObjectRecursionCount);
 
     protected internal virtual NetworkGUID InternalLoadObject(FArchive archive, bool isExportingNetGUIDBunch, ReplayParseSession session, int internalLoadObjectRecursionCount = 0)
+        => new() { Value = ReadInternalLoadObjectValue(archive, isExportingNetGUIDBunch, session, internalLoadObjectRecursionCount) };
+
+    private uint ReadInternalLoadObjectValue(FArchive archive, bool isExportingNetGUIDBunch, ReplayParseSession session, int internalLoadObjectRecursionCount = 0)
     {
         if (internalLoadObjectRecursionCount > 16)
         {
             _logger?.LogWarning("InternalLoadObject: Hit recursion limit.");
-            return new NetworkGUID();
+            return 0;
         }
 
-        var netGuid = new NetworkGUID()
-        {
-            Value = archive.ReadIntPacked()
-        };
+        var netGuidValue = archive.ReadIntPacked();
 
-        if (!netGuid.IsValid())
+        if (netGuidValue == 0)
         {
-            return netGuid;
+            return 0;
         }
 
-        if (netGuid.IsDefault() || isExportingNetGUIDBunch)
+        if (netGuidValue == 1 || isExportingNetGUIDBunch)
         {
             var flags = archive.ReadByteAsEnum<ExportFlags>();
 
             if (flags.HasFlag(ExportFlags.bHasPath))
             {
                 // outerGuid
-                InternalLoadObject(archive, true, session, internalLoadObjectRecursionCount + 1);
+                ReadInternalLoadObjectValue(archive, true, session, internalLoadObjectRecursionCount + 1);
                 var pathName = archive.ReadFString();
 
                 if (flags.HasFlag(ExportFlags.bHasNetworkChecksum))
@@ -1692,14 +2412,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
                 if (isExportingNetGUIDBunch)
                 {
-                    session.NetGuidCache.NetGuidToPathName[netGuid.Value] = pathName.RemoveAllPathPrefixes();
+                    session.NetGuidCache.NetGuidToPathName[netGuidValue] = pathName.RemoveAllPathPrefixes();
                 }
 
-                return netGuid;
+                return netGuidValue;
             }
         }
 
-        return netGuid;
+        return netGuidValue;
     }
 
 
@@ -1729,7 +2449,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         var numGUIDsRead = 0;
         while (numGUIDsRead < numGUIDsInBunch)
         {
-            InternalLoadObject(bitArchive, true, session);
+            ReadInternalLoadObjectValue(bitArchive, true, session);
             numGUIDsRead++;
         }
     }
@@ -1750,6 +2470,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected internal virtual void ReceivedNextBunch(DataBunch bunch) => ReceivedNextBunch(bunch, DefaultSession);
 
     protected internal virtual void ReceivedNextBunch(DataBunch bunch, ReplayParseSession session)
+        => ReceivedNextBunchCore(bunch, session);
+
+    private void ReceivedNextBunchCore(DataBunch bunch, ReplayParseSession session)
     {
         // We received the next bunch. Basically at this point:
         // -We know this is in order if reliable
@@ -1789,7 +2512,31 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 }
 
                 // InPartialBunch = new FInBunch(Bunch, false);
-                session.PartialBunch = new DataBunch(bunch);
+                if (bunch.Archive is NetBitReader initialReader && ReferenceEquals(initialReader, session.PartialChunkReader))
+                {
+                    var requiredBytes = (initialReader.LastBit + 7) >> 3;
+                    if (session.PartialBunchBuffer.Length < requiredBytes)
+                    {
+                        session.PartialBunchBuffer = new byte[Math.Max(requiredBytes, session.PartialBunchBuffer.Length * 2)];
+                    }
+
+                    session.PartialChunkBuffer.AsSpan(0, requiredBytes).CopyTo(session.PartialBunchBuffer);
+                    session.PartialBunchByteLength = requiredBytes;
+                    session.PartialBunchReader.FillBufferDirect(session.PartialBunchBuffer, 0, requiredBytes, initialReader.LastBit);
+                    session.PartialBunchReader.Seek(initialReader.Position, SeekOrigin.Begin);
+                    session.PartialBunchReader.EngineNetworkVersion = initialReader.EngineNetworkVersion;
+                    session.PartialBunchReader.NetworkVersion = initialReader.NetworkVersion;
+                    session.PartialBunchReader.ReplayHeaderFlags = initialReader.ReplayHeaderFlags;
+                    session.PartialBunchReader.NetworkReplayVersion = initialReader.NetworkReplayVersion;
+                    session.PartialBunchScratch.CopyFrom(bunch);
+                    session.PartialBunchScratch.Archive = session.PartialBunchReader;
+                    session.PartialBunch = session.PartialBunchScratch;
+                }
+                else
+                {
+                    session.PartialBunch = new DataBunch(bunch);
+                    session.PartialBunchByteLength = 0;
+                }
                 var bitsLeft = bunch.Archive.GetBitsLeft();
                 if (!bunch.bHasPackageMapExports && bitsLeft > 0)
                 {
@@ -1835,7 +2582,28 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     _logger?.LogDebug("Merging Partial Bunch: {BitsLeft} bits", bitsLeft);
                     if (!bunch.bHasPackageMapExports && bitsLeft > 0)
                     {
-                        session.PartialBunch.Archive.AppendDataFromChecked(bunch.Archive.ReadBits(bitsLeft), bitsLeft);
+                        if (ReferenceEquals(session.PartialBunch.Archive, session.PartialBunchReader))
+                        {
+                            var appendBytes = (bitsLeft + 7) >> 3;
+                            var neededBytes = session.PartialBunchByteLength + appendBytes;
+                            if (session.PartialBunchBuffer.Length < neededBytes)
+                            {
+                                var newBuffer = new byte[Math.Max(neededBytes, session.PartialBunchBuffer.Length * 2)];
+                                session.PartialBunchBuffer.AsSpan(0, session.PartialBunchByteLength).CopyTo(newBuffer);
+                                session.PartialBunchBuffer = newBuffer;
+                            }
+
+                            bunch.Archive.ReadBits(session.PartialBunchBuffer.AsSpan(session.PartialBunchByteLength, appendBytes), bitsLeft);
+                            session.PartialBunchByteLength = neededBytes;
+                            session.PartialBunchReader.UpdateDirectBuffer(
+                                session.PartialBunchBuffer,
+                                neededBytes,
+                                session.PartialBunchReader.LastBit + bitsLeft);
+                        }
+                        else
+                        {
+                            session.PartialBunch.Archive.AppendDataFromChecked(bunch.Archive.ReadBits(bitsLeft), bitsLeft);
+                        }
                     }
 
                     // Only the final partial bunch should ever be non byte aligned. This is enforced during partial bunch creation
@@ -1866,7 +2634,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         session.PartialBunch.CloseReason = bunch.CloseReason;
                         session.PartialBunch.bIsReplicationPaused = bunch.bIsReplicationPaused;
                         session.PartialBunch.bHasMustBeMappedGUIDs = bunch.bHasMustBeMappedGUIDs;
-                        ReceivedSequencedBunch(session.PartialBunch, session);
+                        if (_useDirectPacketPipeline)
+                        {
+                            ReceivedSequencedBunchCore(session.PartialBunch, session);
+                        }
+                        else
+                        {
+                            ReceivedSequencedBunch(session.PartialBunch, session);
+                        }
                         return;
                     }
                     return;
@@ -1882,7 +2657,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         // Receive it in sequence.
-        ReceivedSequencedBunch(bunch, session);
+        if (_useDirectPacketPipeline)
+        {
+            ReceivedSequencedBunchCore(bunch, session);
+        }
+        else
+        {
+            ReceivedSequencedBunch(bunch, session);
+        }
     }
 
     /// <summary>
@@ -1891,8 +2673,18 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected internal virtual bool ReceivedSequencedBunch(DataBunch bunch) => ReceivedSequencedBunch(bunch, DefaultSession);
 
     protected internal virtual bool ReceivedSequencedBunch(DataBunch bunch, ReplayParseSession session)
+        => ReceivedSequencedBunchCore(bunch, session);
+
+    private bool ReceivedSequencedBunchCore(DataBunch bunch, ReplayParseSession session)
     {
-        ReceivedActorBunch(bunch, session);
+        if (_useDirectPacketPipeline)
+        {
+            ReceivedActorBunchCore(bunch, session);
+        }
+        else
+        {
+            ReceivedActorBunch(bunch, session);
+        }
 
         // We have fully received the bunch, so process it.
         if (bunch.bClose)
@@ -1900,6 +2692,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             //ConditionalCleanUp(false, Bunch.CloseReason);
             // lots of stuff is happening here, but maybe this is enough... :)
             session.Channels[bunch.ChIndex] = null;
+            bunch.Channel = null;
             OnChannelClosed(session, bunch.ChIndex, session.Channels[bunch.ChIndex]?.Actor?.ActorNetGUID);
             return true;
         }
@@ -1913,6 +2706,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected internal virtual void ReceivedActorBunch(DataBunch bunch) => ReceivedActorBunch(bunch, DefaultSession);
 
     protected internal virtual void ReceivedActorBunch(DataBunch bunch, ReplayParseSession session)
+        => ReceivedActorBunchCore(bunch, session);
+
+    private void ReceivedActorBunchCore(DataBunch bunch, ReplayParseSession session)
     {
         if (bunch.bHasMustBeMappedGUIDs)
         {
@@ -1924,7 +2720,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             }
         }
 
-        ProcessBunch(bunch, session);
+        if (_useDirectPacketPipeline && bunch.Archive is NetBitReader directBunchReader)
+        {
+            ProcessBunchCore(bunch, directBunchReader, session);
+        }
+        else
+        {
+            ProcessBunch(bunch, session);
+        }
     }
 
     /// <summary>
@@ -1960,8 +2763,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     protected internal virtual void ProcessBunch(DataBunch bunch) => ProcessBunch(bunch, DefaultSession);
 
     protected internal virtual void ProcessBunch(DataBunch bunch, ReplayParseSession session)
+        => ProcessBunchCore(bunch, bunch.Archive as NetBitReader, session);
+
+    private void ProcessBunchCore(DataBunch bunch, NetBitReader? directArchive, ReplayParseSession session)
     {
-        var channel = session.Channels[bunch.ChIndex];
+        var channel = bunch.Channel ??= session.Channels[bunch.ChIndex];
 
         if (channel != null && channel.Actor is null)
         {
@@ -2002,7 +2808,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 }
                 else
                 {
-                    inActor.Rotation = new FRotator(0, 0, 0);
+                    inActor.Rotation = FRotator.Zero;
                 }
 
                 inActor.Scale = ConditionallySerializeQuantizedVector(bunch.Archive, 1, 1, 1);
@@ -2025,9 +2831,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         }
 
         //  Read chunks of actor content
-        while (!bunch.Archive.AtEnd())
+        var direct = _useDirectPacketPipeline && directArchive is not null;
+        while (!(direct ? directArchive!.AtEnd() : bunch.Archive.AtEnd()))
         {
-            var repObject = ReadContentBlockPayload(bunch, out var bObjectDeleted, out var bHasRepLayout, out var payload, session);
+            var repObject = direct
+                ? ReadContentBlockPayloadCore(bunch, directArchive!, out var bObjectDeleted, out var bHasRepLayout, out var payload, session)
+                : ReadContentBlockPayload(bunch, out bObjectDeleted, out bHasRepLayout, out payload, session);
 
             // Infinite-loop guard (matches UE UActorChannel::ProcessBunch, which checks Bunch.IsError()
             // immediately after ReadContentBlockPayload). A desynced/overrun content block leaves the
@@ -2036,7 +2845,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             // forever — observed hanging the full 180s parse timeout on certain build-41 replays. The
             // IsError check farther down was unreachable in that path because the null-payload continue
             // fired first.
-            if (bunch.Archive.IsError)
+            if (direct ? directArchive!.IsError : bunch.Archive.IsError)
             {
                 _logger?.LogWarning("UActorChannel::ProcessBunch: ReadContentBlockPayload errored; aborting bunch {BunchIndex}", session.BunchIndex);
                 break;
@@ -2047,8 +2856,33 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 continue;
             }
 
-            bunch.Archive.SetTempEnd((int)payload, FBitArchiveEndIndex.CONTENT_BLOCK_PAYLOAD);
+            if (direct)
+            {
+                directArchive!.SetTempEnd((int)payload, FBitArchiveEndIndex.CONTENT_BLOCK_PAYLOAD);
 
+                if (!bObjectDeleted)
+                {
+                    if (directArchive.IsError)
+                    {
+                        _logger?.LogWarning("UActorChannel::ReceivedBunch: ReadContentBlockPayload FAILED. bunch: {BunchIndex}", session.BunchIndex);
+                        directArchive.RestoreTempEnd(FBitArchiveEndIndex.CONTENT_BLOCK_PAYLOAD);
+                        break;
+                    }
+
+                    if (repObject is not null && !directArchive.AtEnd())
+                    {
+                        if (!ReceivedReplicatorBunchCore(bunch, directArchive, repObject, bHasRepLayout, session))
+                        {
+                            _logger?.LogInformation("UActorChannel::ProcessBunch: Replicator.ReceivedBunch returned false");
+                        }
+                    }
+                }
+
+                directArchive.RestoreTempEnd(FBitArchiveEndIndex.CONTENT_BLOCK_PAYLOAD);
+                continue;
+            }
+
+            bunch.Archive.SetTempEnd((int)payload, FBitArchiveEndIndex.CONTENT_BLOCK_PAYLOAD);
             try
             {
                 if (bObjectDeleted)
@@ -2068,7 +2902,8 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     continue;
                 }
 
-                if (!ReceivedReplicatorBunch(bunch, bunch.Archive, repObject, bHasRepLayout, session))
+                var ok = ReceivedReplicatorBunch(bunch, bunch.Archive, repObject, bHasRepLayout, session);
+                if (!ok)
                 {
                     _logger?.LogInformation("UActorChannel::ProcessBunch: Replicator.ReceivedBunch returned false");
                     continue;
@@ -2088,8 +2923,38 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         => ReceivedReplicatorBunch(bunch, archive, repObject, bHasRepLayout, DefaultSession);
 
     protected internal virtual bool ReceivedReplicatorBunch(DataBunch bunch, FBitArchive archive, uint? repObject, bool bHasRepLayout, ReplayParseSession session)
+        => ReceivedReplicatorBunchCore(bunch, archive, repObject, bHasRepLayout, session);
+
+    private bool ReceivedReplicatorBunchCore(DataBunch bunch, FBitArchive archive, uint? repObject, bool bHasRepLayout, ReplayParseSession session)
     {
-        var netFieldExportGroup = session.NetGuidCache.GetNetFieldExportGroup(repObject);
+        NetFieldExportGroup? netFieldExportGroup;
+        if (repObject is not { } repGuid)
+        {
+            return true;
+        }
+
+        var channel = bunch.Channel ??= session.Channels[bunch.ChIndex];
+        var concreteCache = session.NetGuidCache as NetGuidCache;
+        if (channel is not null
+            && concreteCache is not null
+            && channel.CachedActorExportGroupKey == repGuid
+            && channel.CachedActorExportGroupVersion == concreteCache.ExportGroupMapVersion)
+        {
+            netFieldExportGroup = channel.CachedActorExportGroup;
+        }
+        else
+        {
+            netFieldExportGroup = concreteCache is not null
+                ? concreteCache.GetNetFieldExportGroup(repGuid)
+                : session.NetGuidCache.GetNetFieldExportGroup(repObject);
+
+            if (channel is not null && concreteCache is not null && (channel.ArchetypeId ?? channel.ActorId) == repGuid)
+            {
+                channel.CachedActorExportGroup = netFieldExportGroup;
+                channel.CachedActorExportGroupKey = repGuid;
+                channel.CachedActorExportGroupVersion = concreteCache.ExportGroupMapVersion;
+            }
+        }
 
         if (netFieldExportGroup is null)
         {
@@ -2100,35 +2965,75 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         // Handle replayout properties
         if (bHasRepLayout)
         {
-            if (!ReceiveProperties(archive, netFieldExportGroup, bunch.ChIndex, out _, session))
+            var propsOk = _useDirectPacketPipeline
+                ? ReceivePropertiesCore(archive, netFieldExportGroup, bunch.ChIndex, out _, session)
+                : ReceiveProperties(archive, netFieldExportGroup, bunch.ChIndex, out _, session);
+            if (!propsOk)
             {
                 return false;
             }
 
-            ReceiveExternalData(netFieldExportGroup, bunch.ChIndex, session);
+            if (concreteCache is null || concreteCache.ExternalData.Count > 0)
+            {
+                if (_useDirectPacketPipeline)
+                {
+                    ReceiveExternalDataCore(netFieldExportGroup, bunch.ChIndex, session);
+                }
+                else
+                {
+                    ReceiveExternalData(netFieldExportGroup, bunch.ChIndex, session);
+                }
+            }
         }
 
         // moved from ReadFieldHeaderAndPayload to here to save a search for ClassNetCache if not needed
-        if (archive.AtEnd())
+        var directArchive = archive as NetBitReader;
+        if (directArchive is not null ? directArchive.AtEnd() : archive.AtEnd())
         {
             return true;
         }
 
-        if (!session.NetGuidCache.TryGetClassNetCache(netFieldExportGroup.PathName, out var classNetCache, bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME))
+        var useFullName = bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CLASSNETCACHE_FULLNAME;
+        var hasClassNetCache = concreteCache is not null
+            ? concreteCache.TryGetClassNetCache(netFieldExportGroup, out var classNetCache, useFullName)
+            : session.NetGuidCache.TryGetClassNetCache(netFieldExportGroup.PathName, out classNetCache, useFullName);
+
+        if (!hasClassNetCache || classNetCache is null)
         {
             _logger?.LogDebug("Couldnt find ClassNetCache for {GroupPath}", netFieldExportGroup.PathName);
             return false;
         }
 
+        sbyte willRead = classNetCache.CachedWillReadClassNetCache;
+        if (willRead < 0)
+        {
+            willRead = session.NetFieldParser.WillReadClassNetCache(classNetCache.PathName) ? (sbyte)1 : (sbyte)0;
+            classNetCache.CachedWillReadClassNetCache = willRead;
+        }
+
+        if (willRead == 0)
+        {
+            return true;
+        }
+
         // Read fields from stream
-        while (ReadFieldHeaderAndPayload(archive, classNetCache, out var fieldCache, out var payload))
+        while (_useDirectPacketPipeline && directArchive is not null
+            ? ReadFieldHeaderAndPayloadCore(directArchive, classNetCache, out var fieldCache, out var payload)
+            : ReadFieldHeaderAndPayload(archive, classNetCache, out fieldCache, out payload))
         {
             if (payload is null)
             {
                 continue;
             }
 
-            archive.SetTempEnd((int)payload, FBitArchiveEndIndex.FIELD_HEADER_PAYLOAD);
+            if (directArchive is not null)
+            {
+                directArchive.SetTempEnd((int)payload, FBitArchiveEndIndex.FIELD_HEADER_PAYLOAD);
+            }
+            else
+            {
+                archive.SetTempEnd((int)payload, FBitArchiveEndIndex.FIELD_HEADER_PAYLOAD);
+            }
             try
             {
                 if (fieldCache == null)
@@ -2150,17 +3055,53 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     continue;
                 }
 
-                if (!session.NetFieldParser.WillReadClassNetCache(classNetCache.PathName))
+                var directNetParser = session.NetFieldParser as NetFieldParser;
+                bool hasClassNetProp;
+                string classPropPath;
+                bool classPropIsFunc;
+                bool classPropIsCustom;
+                bool classPropChecksum;
+                if (directNetParser is not null)
                 {
-                    continue;
+                    hasClassNetProp = directNetParser.TryGetClassNetCachePropertyCached(fieldCache, classNetCache.PathName, out var cachedProp);
+                    if (hasClassNetProp && cachedProp is not null)
+                    {
+                        classPropPath = cachedProp.PathName;
+                        classPropIsFunc = cachedProp.IsFunction;
+                        classPropIsCustom = cachedProp.IsCustomStruct;
+                        classPropChecksum = cachedProp.EnablePropertyChecksum;
+                    }
+                    else
+                    {
+                        classPropPath = string.Empty;
+                        classPropIsFunc = false;
+                        classPropIsCustom = false;
+                        classPropChecksum = false;
+                    }
+                }
+                else if (session.NetFieldParser.TryGetClassNetCacheProperty(fieldCache.Name, classNetCache.PathName, out var classNetProperty))
+                {
+                    hasClassNetProp = true;
+                    classPropPath = classNetProperty.PathName;
+                    classPropIsFunc = classNetProperty.IsFunction;
+                    classPropIsCustom = classNetProperty.IsCustomStruct;
+                    classPropChecksum = classNetProperty.EnablePropertyChecksum;
+                }
+                else
+                {
+                    hasClassNetProp = false;
+                    classPropPath = string.Empty;
+                    classPropIsFunc = false;
+                    classPropIsCustom = false;
+                    classPropChecksum = false;
                 }
 
-                if (session.NetFieldParser.TryGetClassNetCacheProperty(fieldCache.Name, classNetCache.PathName, out var classNetProperty))
+                if (hasClassNetProp)
                 {
-                    if (classNetProperty.IsFunction)
+                    if (classPropIsFunc)
                     {
                         // Handle function call
-                        var functionGroup = session.NetGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
+                        var functionGroup = session.NetGuidCache.GetNetFieldExportGroup(classPropPath);
                         if (!ReceivedRPC(archive, functionGroup, bunch.ChIndex, session))
                         {
                             return false;
@@ -2169,7 +3110,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                     else
                     {
                         // Handle property
-                        if (classNetProperty.IsCustomStruct)
+                        if (classPropIsCustom)
                         {
                             if (!ReceiveCustomProperty(archive, classNetCache, fieldCache, bunch.ChIndex, session))
                             {
@@ -2179,13 +3120,13 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                         }
                         else
                         {
-                            var group = session.NetGuidCache.GetNetFieldExportGroup(classNetProperty.PathName);
+                            var group = session.NetGuidCache.GetNetFieldExportGroup(classPropPath);
                             if (group is null || !session.NetFieldParser.WillReadType(group.PathName))
                             {
                                 continue;
                             }
 
-                            if (!ReceiveCustomDeltaProperty(archive, group, bunch.ChIndex, classNetProperty.EnablePropertyChecksum, session))
+                            if (!ReceiveCustomDeltaProperty(archive, group, bunch.ChIndex, classPropChecksum, session))
                             {
                                 //FieldCache->bIncompatible = true; TODO?
                                 _logger?.LogWarning("Failed to parse custom delta property {name} (bunchIndex: {bunchIndex})", fieldCache.Name, session.BunchIndex);
@@ -2219,6 +3160,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         => ReceiveExternalData(group, channelIndex, DefaultSession);
 
     protected internal virtual bool ReceiveExternalData(NetFieldExportGroup group, uint channelIndex, ReplayParseSession session)
+        => ReceiveExternalDataCore(group, channelIndex, session);
+
+    private bool ReceiveExternalDataCore(NetFieldExportGroup group, uint channelIndex, ReplayParseSession session)
     {
         var channel = session.Channels[channelIndex];
         if (channel is null)
@@ -2227,15 +3171,21 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        if (channel.IsIgnoringGroup(group.PathName))
+        if (session.NetGuidCache.ExternalData.Count == 0)
         {
-            _logger?.LogInformation("Ignoring channel for type {GroupPath}", group.PathName);
-            return false;
+            return true;
         }
 
-        _logger?.LogDebug("ReceiveExternalData: group {GroupPath}", group.PathName);
-        if (session.NetGuidCache.TryGetExternalData(channel.Actor?.ActorNetGUID?.Value, out var externalData))
+        if (channel.Actor?.ActorNetGUID is { } actorGuid
+            && session.NetGuidCache.TryGetExternalData(actorGuid.Value, out var externalData))
         {
+            if (channel.IsIgnoringGroup(group.PathName))
+            {
+                _logger?.LogInformation("Ignoring channel for type {GroupPath}", group.PathName);
+                return false;
+            }
+
+            _logger?.LogDebug("ReceiveExternalData: group {GroupPath}", group.PathName);
             OnExternalDataRead(session, channelIndex, externalData);
         }
 
@@ -2291,17 +3241,34 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         if (export != null)
         {
             var numBits = reader.GetBitsLeft();
-            session.CmdReader.FillBitsFrom(reader, numBits);
-            export.Serialize(session.CmdReader);
-
-            if (session.CmdReader.IsError)
+            if (reader is NetBitReader directReader)
             {
-                _logger?.LogWarning("Custom Property {FieldName} caused error when reading (bits: {LastBit})", fieldCache.Name, session.CmdReader.LastBit);
+                export.Serialize(directReader);
+
+                if (directReader.IsError)
+                {
+                    _logger?.LogWarning("Custom Property {FieldName} caused error when reading (bits: {LastBit})", fieldCache.Name, numBits);
+                }
+
+                if (!directReader.AtEnd())
+                {
+                    _logger?.LogWarning("Custom Property {name} didnt read proper number of bits: {bitsLeft} out of {bits}", fieldCache.Name, (numBits - directReader.GetBitsLeft()), numBits);
+                }
             }
-
-            if (!session.CmdReader.AtEnd())
+            else
             {
-                _logger?.LogWarning("Custom Property {name} didnt read proper number of bits: {bitsLeft} out of {bits}", fieldCache.Name, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), session.CmdReader.LastBit);
+                session.CmdReader.FillBitsFrom(reader, numBits);
+                export.Serialize(session.CmdReader);
+
+                if (session.CmdReader.IsError)
+                {
+                    _logger?.LogWarning("Custom Property {FieldName} caused error when reading (bits: {LastBit})", fieldCache.Name, session.CmdReader.LastBit);
+                }
+
+                if (!session.CmdReader.AtEnd())
+                {
+                    _logger?.LogWarning("Custom Property {name} didnt read proper number of bits: {bitsLeft} out of {bits}", fieldCache.Name, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), session.CmdReader.LastBit);
+                }
             }
 
             (export as IResolvable)?.Resolve(session.NetGuidCache);
@@ -2413,6 +3380,9 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         => ReceiveProperties(archive, group, channelIndex, out exportGroup, DefaultSession, enablePropertyChecksum, netDeltaUpdate);
 
     protected internal virtual bool ReceiveProperties(FBitArchive archive, NetFieldExportGroup group, uint channelIndex, [NotNullWhen(returnValue: true)] out INetFieldExportGroup? exportGroup, ReplayParseSession session, bool enablePropertyChecksum = true, bool netDeltaUpdate = false)
+        => ReceivePropertiesCore(archive, group, channelIndex, out exportGroup, session, enablePropertyChecksum, netDeltaUpdate);
+
+    private bool ReceivePropertiesCore(FBitArchive archive, NetFieldExportGroup group, uint channelIndex, [NotNullWhen(returnValue: true)] out INetFieldExportGroup? exportGroup, ReplayParseSession session, bool enablePropertyChecksum = true, bool netDeltaUpdate = false)
     {
         exportGroup = default;
 
@@ -2435,8 +3405,14 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
-        exportGroup = session.NetFieldParser.CreateType(group);
-        if (exportGroup is null)
+        NetFieldTypeRegistry.NetFieldGroupInfo? resolvedGroupInfo = null;
+        List<NetFieldTypeRegistry.NetFieldInfo>? resolvedChangedProps = null;
+        var netParser = session.NetFieldParser as NetFieldParser;
+        var created = netParser is not null
+            ? netParser.TryCreateType(group, out exportGroup, out resolvedGroupInfo, out resolvedChangedProps)
+            : (exportGroup = session.NetFieldParser.CreateType(group)) is not null;
+
+        if (!created || exportGroup is null)
         {
             if (isFirstLookup)
             {
@@ -2464,18 +3440,32 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return false;
         }
 
+        var directReader = archive as NetBitReader;
         if (enablePropertyChecksum)
         {
-            var doChecksum = archive.ReadBit();
+            _ = directReader is not null ? directReader.ReadBit() : archive.ReadBit();
         }
 
         _logger?.LogDebug("ReceiveProperties: group {GroupPath}", group.PathName);
 
         var hasdata = false;
+        if (directReader is not null && netParser is not null)
+        {
+            return ReceivePropertiesDirectCore(
+                directReader,
+                netParser,
+                group,
+                exportGroup,
+                resolvedGroupInfo!,
+                resolvedChangedProps!,
+                channelIndex,
+                session,
+                netDeltaUpdate);
+        }
 
         while (true)
         {
-            var handle = archive.ReadIntPacked();
+            var handle = directReader is not null ? directReader.ReadIntPacked() : archive.ReadIntPacked();
 
             if (handle == 0)
             {
@@ -2493,7 +3483,7 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             }
 
             var export = group.NetFieldExports[handle];
-            var numBits = archive.ReadIntPacked();
+            var numBits = directReader is not null ? directReader.ReadIntPacked() : archive.ReadIntPacked();
 
             if (numBits == 0)
             {
@@ -2503,52 +3493,118 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             if (export is null)
             {
                 _logger?.LogWarning("Couldnt find handle {handle} for group {pathname}, numbits is {numBits}", handle, group.PathName, numBits);
-                archive.SkipBits(numBits);
+                if (directReader is not null)
+                {
+                    directReader.SkipBits((int)numBits);
+                }
+                else
+                {
+                    archive.SkipBits(numBits);
+                }
                 continue;
             }
 
             if (export.Incompatible)
             {
                 _logger?.LogDebug("Incompatible export {name} for group {pathName}, numbits is {numBits}", export.Name, group.PathName, numBits);
-                archive.SkipBits(numBits);
+                if (directReader is not null)
+                {
+                    directReader.SkipBits((int)numBits);
+                }
+                else
+                {
+                    archive.SkipBits(numBits);
+                }
                 // We've already warned that this property doesn't load anymore
                 continue;
             }
 
             hasdata = true;
+            if (directReader is not null)
+            {
+                var propBits = (int)numBits;
+                if (propBits < 0 || !directReader.CanRead(propBits))
+                {
+                    continue;
+                }
+
+#if DEBUG
+                var propStartPos = directReader.Position;
+#endif
+                directReader.SetTempEnd(propBits, FBitArchiveEndIndex.RECEIVE_PROPERTIES);
+                try
+                {
+                    var readOk = session.NetFieldParser.ReadField(exportGroup, export, handle, group, directReader);
+
+                    var isError = directReader.IsError;
+                    var bitsLeft = isError ? 0 : directReader.GetBitsLeft();
+                    directReader.RestoreTempEnd(FBitArchiveEndIndex.RECEIVE_PROPERTIES);
+
+                    if (!readOk)
+                    {
+                        export.Incompatible = true;
+                    }
+                    else if (isError)
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) caused error when reading (bits: {numBits})", export.Name, handle, group.PathName, numBits);
+                        export.Incompatible = true;
+#if DEBUG
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) caused error when reading (bits: {numBits}, group: {group.PathName})");
+#endif
+                    }
+                    else if (bitsLeft > 0)
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, propBits - bitsLeft, numBits);
+                        export.Incompatible = true;
+#if DEBUG
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {propBits - bitsLeft} out of {numBits}");
+#endif
+                    }
+                }
+                catch (Exception ex)
+                {
+                    directReader.RestoreTempEnd(FBitArchiveEndIndex.RECEIVE_PROPERTIES);
+                    _logger?.LogError(ex, "NetFieldParser exception for property: {PropertyName}, path: {GroupPath}", export.Name, group.PathName);
+#if DEBUG
+                    Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}, bits: {numBits}) threw exception {ex.Message}");
+#endif
+                }
+                continue;
+            }
+
             try
             {
-                session.CmdReader.FillBitsFrom(archive, (int)numBits);
-                if (!session.NetFieldParser.ReadField(exportGroup, export, handle, group, session.CmdReader))
                 {
-                    // Set field incompatible since we couldnt (or didnt want to) parse it.
-                    export.Incompatible = true;
-                }
+                    session.CmdReader.FillBitsFrom(archive, (int)numBits);
+                    if (!session.NetFieldParser.ReadField(exportGroup, export, handle, group, session.CmdReader))
+                    {
+                        // Set field incompatible since we couldnt (or didnt want to) parse it.
+                        export.Incompatible = true;
+                    }
 
-
-                if (session.CmdReader.IsError)
-                {
-                    _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) caused error when reading (bits: {numBits})", export.Name, handle, group.PathName, numBits);
-                    export.Incompatible = true;
+                    if (session.CmdReader.IsError)
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) caused error when reading (bits: {numBits})", export.Name, handle, group.PathName, numBits);
+                        export.Incompatible = true;
 #if DEBUG
-                    Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) caused error when reading (bits: {numBits}, group: {group.PathName})");
-                    session.CmdReader.Reset();
-                    Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) caused error when reading (bits: {numBits}, group: {group.PathName})");
+                        session.CmdReader.Reset();
+                        Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
 #endif
-                    continue;
-                }
+                        continue;
+                    }
 
-                if (!session.CmdReader.AtEnd())
-                {
-                    _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), numBits);
-                    export.Incompatible = true;
-
+                    if (!session.CmdReader.AtEnd())
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, (session.CmdReader.LastBit - session.CmdReader.GetBitsLeft()), numBits);
+                        export.Incompatible = true;
 #if DEBUG
-                    Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {(session.CmdReader.LastBit - session.CmdReader.GetBitsLeft())} out of {numBits}");
-                    session.CmdReader.Reset();
-                    Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {(session.CmdReader.LastBit - session.CmdReader.GetBitsLeft())} out of {numBits}");
+                        session.CmdReader.Reset();
+                        Debug($"cmd-{export.Name}-{numBits}", "cmds", session.CmdReader.ReadBits(session.CmdReader.GetBitsLeft()));
 #endif
-                    continue;
+                        continue;
+                    }
                 }
             }
             catch (Exception ex)
@@ -2565,9 +3621,154 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             OnExportRead(session, channelIndex, exportGroup);
         }
 
-        if (session.Channels[channelIndex] is { } currentChannel && currentChannel.IsIgnoringGroup(group.PathName) && _parseMode != ParseMode.Debug)
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private bool ReceivePropertiesDirectCore(
+        NetBitReader directReader,
+        NetFieldParser netParser,
+        NetFieldExportGroup group,
+        INetFieldExportGroup exportGroup,
+        NetFieldTypeRegistry.NetFieldGroupInfo resolvedGroupInfo,
+        List<NetFieldTypeRegistry.NetFieldInfo> resolvedChangedProps,
+        uint channelIndex,
+        ReplayParseSession session,
+        bool netDeltaUpdate)
+    {
+        var hasdata = false;
+        var inProp = false;
+        var propSavedLastBit = 0;
+        NetFieldExport? activeExport = null;
+        uint activeHandle = 0;
+        uint activeNumBits = 0;
+        var exports = group.NetFieldExports;
+        var exportLen = group.NetFieldExportsLength;
+        var registry = netParser.TypeRegistry;
+
+        while (true)
         {
-            currentChannel.IgnoreGroup(group.PathName);
+            try
+            {
+                while (true)
+                {
+                    var handle = directReader.ReadIntPacked();
+                    if (handle == 0)
+                    {
+                        break;
+                    }
+
+                    handle--;
+                    activeHandle = handle;
+
+                    if (handle >= exportLen)
+                    {
+                        _logger?.LogWarning("NetFieldExports length for group {pathname} ({length}) < handle ({handle})", group.PathName, exportLen, handle);
+                        return false;
+                    }
+
+                    var export = exports[handle];
+                    activeExport = export;
+                    var numBits = directReader.ReadIntPacked();
+                    activeNumBits = numBits;
+
+                    if (numBits == 0)
+                    {
+                        continue;
+                    }
+
+                    if (export is null)
+                    {
+                        _logger?.LogWarning("Couldnt find handle {handle} for group {pathname}, numbits is {numBits}", handle, group.PathName, numBits);
+                        directReader.SkipBits((int)numBits);
+                        continue;
+                    }
+
+                    if (export.Incompatible)
+                    {
+                        _logger?.LogDebug("Incompatible export {name} for group {pathName}, numbits is {numBits}", export.Name, group.PathName, numBits);
+                        directReader.SkipBits((int)numBits);
+                        continue;
+                    }
+
+                    hasdata = true;
+                    var propBits = (int)numBits;
+                    if (propBits < 0 || !directReader.CanRead(propBits))
+                    {
+                        continue;
+                    }
+
+                    inProp = true;
+                    propSavedLastBit = directReader.SetReceivePropsTempEnd(propBits);
+
+                    var netFieldInfo = ReferenceEquals(export.CachedRegistry, registry) && export.Handle == handle
+                        ? export.CachedFieldInfo
+                        : netParser.ResolveFieldInfo(export, handle, resolvedGroupInfo);
+                    bool readOk;
+                    if (netFieldInfo is null)
+                    {
+                        readOk = false;
+                    }
+                    else if (netFieldInfo.ReadAndSet is { } readAndSet)
+                    {
+                        if (readAndSet(exportGroup, directReader))
+                        {
+                            resolvedChangedProps.Add(netFieldInfo);
+                        }
+
+                        readOk = true;
+                    }
+                    else
+                    {
+                        netParser.SetTypeDirect(exportGroup, netFieldInfo, resolvedGroupInfo, group, directReader);
+                        readOk = true;
+                    }
+
+                    directReader.RestoreReceivePropsTempEnd(propSavedLastBit, out var isError, out var bitsLeft);
+                    inProp = false;
+
+                    if (!readOk)
+                    {
+                        export.Incompatible = true;
+                    }
+                    else if (isError)
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) caused error when reading (bits: {numBits})", export.Name, handle, group.PathName, numBits);
+                        export.Incompatible = true;
+#if DEBUG
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) caused error when reading (bits: {numBits}, group: {group.PathName})");
+#endif
+                    }
+                    else if (bitsLeft > 0)
+                    {
+                        _logger?.LogWarning("Property {name} (handle: {handle}, path: {pathName}) didnt read proper number of bits: {numBitsLeft} out of {numBits}", export.Name, handle, group.PathName, propBits - bitsLeft, numBits);
+                        export.Incompatible = true;
+#if DEBUG
+                        Debug("failed-properties", $"Property {export.Name} (handle: {handle}, path: {group.PathName}) didnt read proper number of bits: {propBits - bitsLeft} out of {numBits}");
+#endif
+                    }
+                }
+
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (inProp)
+                {
+                    directReader.RestoreReceivePropsTempEnd(propSavedLastBit, out _, out _);
+                    inProp = false;
+                }
+
+                _logger?.LogError(ex, "NetFieldParser exception for property: {PropertyName}, path: {GroupPath}", activeExport?.Name, group.PathName);
+#if DEBUG
+                Debug("failed-properties", $"Property {activeExport?.Name} (handle: {activeHandle}, path: {group.PathName}, bits: {activeNumBits}) threw exception {ex.Message}");
+#endif
+            }
+        }
+
+        if (!netDeltaUpdate && hasdata)
+        {
+            OnExportRead(session, channelIndex, exportGroup);
         }
 
         return true;
@@ -2578,6 +3779,11 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
     /// </summary>
     protected internal virtual bool ReadFieldHeaderAndPayload(FBitArchive archive, NetFieldExportGroup group, out NetFieldExport? outField, [NotNullWhen(returnValue: true)] out uint? payload)
     {
+        if (archive is NetBitReader directArchive)
+        {
+            return ReadFieldHeaderAndPayloadCore(directArchive, group, out outField, out payload);
+        }
+
         if (archive.AtEnd())
         {
             payload = null;
@@ -2617,6 +3823,44 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         return true;
     }
 
+    private bool ReadFieldHeaderAndPayloadCore(NetBitReader archive, NetFieldExportGroup group, out NetFieldExport? outField, [NotNullWhen(returnValue: true)] out uint? payload)
+    {
+        if (archive.AtEnd())
+        {
+            payload = null;
+            outField = null;
+            return false;
+        }
+
+        var netFieldExportHandle = archive.ReadSerializedInt(Math.Max((int)group.NetFieldExportsLength, 2));
+        if (archive.IsError)
+        {
+            payload = null;
+            outField = null;
+            _logger?.LogWarning("ReadFieldHeaderAndPayload: Error reading NetFieldExportHandle.");
+            return false;
+        }
+
+        outField = group.NetFieldExports[(int)netFieldExportHandle];
+
+        payload = archive.ReadIntPacked();
+        if (archive.IsError)
+        {
+            payload = null;
+            outField = null;
+            _logger?.LogWarning("ReadFieldHeaderAndPayload: Error reading numbits.");
+            return false;
+        }
+
+        if (!archive.CanRead((int)payload))
+        {
+            payload = null;
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L3391
     /// </summary>
@@ -2639,6 +3883,28 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         return repObject;
     }
 
+    private uint? ReadContentBlockPayloadCore(DataBunch bunch, NetBitReader directArchive, out bool bObjectDeleted, out bool bOutHasRepLayout, out uint? payload, ReplayParseSession session)
+    {
+        if (directArchive.TryReadContentBlockActorFast(out bOutHasRepLayout, out var fastPayload))
+        {
+            bObjectDeleted = false;
+            payload = fastPayload;
+            var actorChannel = bunch.Channel ??= session.Channels[bunch.ChIndex];
+            return actorChannel?.ArchetypeId ?? actorChannel?.ActorId;
+        }
+
+        var repObject = ReadContentBlockHeaderCore(bunch, directArchive, out bOutHasRepLayout, out bObjectDeleted, session);
+        payload = null;
+
+        if (bObjectDeleted)
+        {
+            return repObject;
+        }
+
+        payload = directArchive.ReadIntPacked();
+        return repObject;
+    }
+
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DataChannel.cpp#L3175
     /// </summary>
@@ -2646,53 +3912,54 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
         => ReadContentBlockHeader(bunch, out bOutHasRepLayout, out bObjectDeleted, DefaultSession);
 
     protected internal virtual uint? ReadContentBlockHeader(DataBunch bunch, out bool bOutHasRepLayout, out bool bObjectDeleted, ReplayParseSession session)
+        => ReadContentBlockHeaderCore(bunch, bunch.Archive as NetBitReader, out bOutHasRepLayout, out bObjectDeleted, session);
+
+    private uint? ReadContentBlockHeaderCore(DataBunch bunch, NetBitReader? directArchive, out bool bOutHasRepLayout, out bool bObjectDeleted, ReplayParseSession session)
     {
         bObjectDeleted = false;
-        bOutHasRepLayout = bunch.Archive.ReadBit();
-        var bIsActor = bunch.Archive.ReadBit();
+        var archive = (FBitArchive?)directArchive ?? bunch.Archive;
+        bOutHasRepLayout = directArchive is not null ? directArchive.ReadBit() : archive.ReadBit();
+        var bIsActor = directArchive is not null ? directArchive.ReadBit() : archive.ReadBit();
         if (bIsActor)
         {
             // If this is for the actor on the channel, we don't need to read anything else
-            return session.Channels[bunch.ChIndex]?.ArchetypeId ?? session.Channels[bunch.ChIndex]?.ActorId;
+            var actorChannel = bunch.Channel ??= session.Channels[bunch.ChIndex];
+            return actorChannel?.ArchetypeId ?? actorChannel?.ActorId;
         }
 
         // We need to handle a sub-object
         // Manually serialize the object so that we can get the NetGUID (in order to assign it if we spawn the object here)
-        var netGuid = InternalLoadObject(bunch.Archive, false, session);
+        var netGuidValue = ReadInternalLoadObjectValue(archive, false, session);
 
-        var bStablyNamed = bunch.Archive.ReadBit();
+        var bStablyNamed = directArchive is not null ? directArchive.ReadBit() : archive.ReadBit();
         if (bStablyNamed)
         {
             // If this is a stably named sub-object, we shouldn't need to create it. Don't raise a bunch error though because this may happen while a level is streaming out.
-            return netGuid.Value;
+            return netGuidValue;
         }
 
         var bDeleteSubObject = false;
         var bSerializeClass = true;
 
-        if (bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_SUBOBJECT_DESTROY_FLAG)
+        if (archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_SUBOBJECT_DESTROY_FLAG)
         {
-            var bIsDestroyMessage = bunch.Archive.ReadBit();
+            var bIsDestroyMessage = directArchive is not null ? directArchive.ReadBit() : archive.ReadBit();
             if (bIsDestroyMessage)
             {
                 bDeleteSubObject = true;
                 bSerializeClass = false;
 
-                var destroyFlags = bunch.Archive.ReadByte();
+                _ = directArchive is not null ? directArchive.ReadByte() : archive.ReadByte();
             }
         }
-        //else
-        //{
-        //    bSerializeClass = true;
-        //}
 
-        var classNetGUID = new NetworkGUID();
+        uint classNetGuidValue = 0;
         if (bSerializeClass)
         {
             // Serialize the class in case we have to spawn it.
-            classNetGUID = InternalLoadObject(bunch.Archive, false, session);
+            classNetGuidValue = ReadInternalLoadObjectValue(archive, false, session);
 
-            bDeleteSubObject = !classNetGUID.IsValid();
+            bDeleteSubObject = classNetGuidValue == 0;
         }
 
         if (bDeleteSubObject)
@@ -2701,17 +3968,49 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             return null;
         }
 
-        if (bunch.Archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_SUBOBJECT_OUTER_CHAIN)
+        if (archive.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_SUBOBJECT_OUTER_CHAIN)
         {
-            var bActorIsOuter = bunch.Archive.AtEnd() || bunch.Archive.ReadBit();
+            var bActorIsOuter = directArchive is not null
+                ? (directArchive.AtEnd() || directArchive.ReadBit())
+                : (archive.AtEnd() || archive.ReadBit());
             if (!bActorIsOuter)
             {
                 // outerobject
-                InternalLoadObject(bunch.Archive, false, session);
+                ReadInternalLoadObjectValue(archive, false, session);
             }
         }
 
-        return classNetGUID?.Value;
+        return classNetGuidValue;
+    }
+
+    private void ReceivedRawPacketDirect(byte[] array, int offset, int length, ReplayParseSession session)
+    {
+        var lastByte = array[offset + length - 1];
+        if (lastByte != 0)
+        {
+            var bitSize = (length * 8) - 1 - (System.Numerics.BitOperations.LeadingZeroCount((uint)lastByte) - 24);
+            session.PacketReader.FillBufferDirect(array, offset, length, bitSize);
+            try
+            {
+                if (_useDirectPacketPipeline)
+                {
+                    ReceivedPacketCore(session.PacketReader, session);
+                }
+                else
+                {
+                    ReceivedPacket(session.PacketReader, session);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "ReceivedPacket failed, index: {PacketIndex}", session.PacketIndex);
+            }
+        }
+        else
+        {
+            _logger?.LogError("Malformed packet: Received packet with 0's in last byte of packet, index: {PacketIndex}", session.PacketIndex);
+            throw new MalformedPacketException("Malformed packet: Received packet with 0's in last byte of packet");
+        }
     }
 
     /// <summary>
@@ -2783,6 +4082,12 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
 
     protected internal virtual void ReceivedPacket(FBitArchive bitReader, ReplayParseSession session)
     {
+        if (bitReader is NetBitReader directReader)
+        {
+            ReceivedPacketCore(directReader, session);
+            return;
+        }
+
         // https://github.com/EpicGames/UnrealEngine/blob/70bc980c6361d9a7d23f6d23ffe322a2d6ef16fb/Engine/Source/Runtime/Engine/Private/DemoNetDriver.cpp#L5101
         // InternalAck always true!
 
@@ -2854,9 +4159,18 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 bunch.ChSequence = 0;
             }
 
-            bunch.bPartialInitial = bunch.bPartial && bitReader.ReadBit();
-            bunch.bHasPartialCustomExportsFinalBit = bunch.bPartial && bHasPartialCustomExportsFinalBit ? bitReader.ReadBit() : false;
-            bunch.bPartialFinal = bunch.bPartial && bitReader.ReadBit();
+            if (!bunch.bPartial)
+            {
+                bunch.bPartialInitial = false;
+                bunch.bHasPartialCustomExportsFinalBit = false;
+                bunch.bPartialFinal = false;
+            }
+            else
+            {
+                bunch.bPartialInitial = bitReader.ReadBit();
+                bunch.bHasPartialCustomExportsFinalBit = bHasPartialCustomExportsFinalBit && bitReader.ReadBit();
+                bunch.bPartialFinal = bitReader.ReadBit();
+            }
 
             var chType = ChannelType.None;
             var chName = ChannelName.None;
@@ -2900,19 +4214,23 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
             // If there's an existing channel and the bunch specified it's channel type, make sure they match.
             // Channel && (Bunch.ChName != NAME_None) && (Bunch.ChName != Channel->ChName)
 
-            var bunchDataBits = (int)bitReader.ReadSerializedInt(MaxPacketSizeInBits);
+            var bunchDataBits = bitReader.ReadBitsToInt(14);
 
             if (bunch.bPartial)
             {
-                var requiredBytes = (bunchDataBits + 7) / 8;
-                var partialBuffer = new byte[requiredBytes];
-                bitReader.ReadBits(partialBuffer, bunchDataBits);
-                bunch.Archive = new BitReader(partialBuffer.AsMemory(), bunchDataBits)
+                var requiredBytes = (bunchDataBits + 7) >> 3;
+                if (session.PartialChunkBuffer.Length < requiredBytes)
                 {
-                    EngineNetworkVersion = bitReader.EngineNetworkVersion,
-                    NetworkVersion = bitReader.NetworkVersion,
-                    ReplayHeaderFlags = bitReader.ReplayHeaderFlags
-                };
+                    session.PartialChunkBuffer = new byte[Math.Max(requiredBytes, session.PartialChunkBuffer.Length * 2)];
+                }
+
+                bitReader.ReadBits(session.PartialChunkBuffer, bunchDataBits);
+                session.PartialChunkReader.FillBufferDirect(session.PartialChunkBuffer, 0, requiredBytes, bunchDataBits);
+                session.PartialChunkReader.EngineNetworkVersion = bitReader.EngineNetworkVersion;
+                session.PartialChunkReader.NetworkVersion = bitReader.NetworkVersion;
+                session.PartialChunkReader.ReplayHeaderFlags = bitReader.ReplayHeaderFlags;
+                session.PartialChunkReader.NetworkReplayVersion = bitReader.NetworkReplayVersion;
+                bunch.Archive = session.PartialChunkReader;
             }
             else
             {
@@ -3028,6 +4346,224 @@ public abstract class ReplayReader<T> : IReplayReader<T> where T : Replay, new()
                 {
                     bitReader.RestoreTempEnd(FBitArchiveEndIndex.BUNCH);
                 }
+            }
+        }
+
+        if (!bitReader.AtEnd())
+        {
+            _logger?.LogWarning("Packet {PacketIndex} not fully read...", session.PacketIndex);
+        }
+    }
+
+    private void ReceivedPacketCore(NetBitReader bitReader, ReplayParseSession session)
+    {
+        session.InPacketId++;
+
+        bool bHasPartialCustomExportsFinalBit = !(bitReader.EngineNetworkVersion < EngineNetworkVersionHistory.CustomExports);
+        var hasAcksIncluded = bitReader.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_ACKS_INCLUDED_IN_HEADER;
+        var hasCloseReason = bitReader.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CHANNEL_CLOSE_REASON;
+        var hasMaxActorChannels = bitReader.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_MAX_ACTOR_CHANNELS_CUSTOMIZATION;
+        var hasChannelNames = bitReader.EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_CHANNEL_NAMES;
+
+        var inBunch = false;
+        while (!bitReader.AtEnd())
+        {
+            try
+            {
+                while (!bitReader.AtEnd())
+                {
+            if (!hasAcksIncluded)
+            {
+                bitReader.ReadBit();
+            }
+
+            var bunch = session.CurrentBunch;
+            bunch.PacketId = session.InPacketId;
+
+            if (hasAcksIncluded && hasCloseReason && bitReader.TryReadThreeBitsFast(out var hdrBits))
+            {
+                if ((hdrBits & 1u) == 0)
+                {
+                    bunch.bOpen = false;
+                    bunch.bClose = false;
+                    bunch.bDormant = false;
+                    bunch.CloseReason = ChannelCloseReason.Destroyed;
+                    bunch.bIsReplicationPaused = (hdrBits & 2u) != 0;
+                    bunch.bReliable = (hdrBits & 4u) != 0;
+                }
+                else
+                {
+                    bunch.bOpen = (hdrBits & 2u) != 0;
+                    bunch.bClose = (hdrBits & 4u) != 0;
+                    bunch.CloseReason = bunch.bClose ? (ChannelCloseReason)bitReader.ReadSerializedInt((int)ChannelCloseReason.MAX) : ChannelCloseReason.Destroyed;
+                    bunch.bDormant = bunch.CloseReason == ChannelCloseReason.Dormancy;
+                    bunch.bIsReplicationPaused = bitReader.ReadBit();
+                    bunch.bReliable = bitReader.ReadBit();
+                }
+            }
+            else
+            {
+                var bControl = bitReader.ReadBit();
+                bunch.bOpen = bControl && bitReader.ReadBit();
+                bunch.bClose = bControl && bitReader.ReadBit();
+
+                if (!hasCloseReason)
+                {
+                    bunch.bDormant = bunch.bClose && bitReader.ReadBit();
+                    bunch.CloseReason = bunch.bDormant ? ChannelCloseReason.Dormancy : ChannelCloseReason.Destroyed;
+                }
+                else
+                {
+                    bunch.CloseReason = bunch.bClose ? (ChannelCloseReason)bitReader.ReadSerializedInt((int)ChannelCloseReason.MAX) : ChannelCloseReason.Destroyed;
+                    bunch.bDormant = bunch.CloseReason == ChannelCloseReason.Dormancy;
+                }
+
+                bunch.bIsReplicationPaused = bitReader.ReadBit();
+                bunch.bReliable = bitReader.ReadBit();
+            }
+
+            bunch.ChIndex = !hasMaxActorChannels
+                ? bitReader.ReadSerializedInt(OLD_MAX_ACTOR_CHANNELS)
+                : bitReader.ReadIntPacked();
+
+            if (bitReader.TryReadThreeBitsFast(out var flags3))
+            {
+                bunch.bHasPackageMapExports = (flags3 & 1u) != 0;
+                bunch.bHasMustBeMappedGUIDs = (flags3 & 2u) != 0;
+                bunch.bPartial = (flags3 & 4u) != 0;
+            }
+            else
+            {
+                bunch.bHasPackageMapExports = bitReader.ReadBit();
+                bunch.bHasMustBeMappedGUIDs = bitReader.ReadBit();
+                bunch.bPartial = bitReader.ReadBit();
+            }
+
+            if (bunch.bReliable)
+            {
+                bunch.ChSequence = session.InReliable + 1;
+            }
+            else if (bunch.bPartial)
+            {
+                bunch.ChSequence = session.InPacketId;
+            }
+            else
+            {
+                bunch.ChSequence = 0;
+            }
+
+            if (!bunch.bPartial)
+            {
+                bunch.bPartialInitial = false;
+                bunch.bHasPartialCustomExportsFinalBit = false;
+                bunch.bPartialFinal = false;
+            }
+            else
+            {
+                bunch.bPartialInitial = bitReader.ReadBit();
+                bunch.bHasPartialCustomExportsFinalBit = bHasPartialCustomExportsFinalBit && bitReader.ReadBit();
+                bunch.bPartialFinal = bitReader.ReadBit();
+            }
+
+            if (!hasChannelNames)
+            {
+                _ = bitReader.ReadSerializedInt((int)ChannelType.MAX);
+            }
+            else if (bunch.bReliable || bunch.bOpen)
+            {
+                bitReader.SkipFName();
+            }
+#pragma warning disable CS0618
+            bunch.ChType = ChannelType.None;
+#pragma warning restore CS0618
+            bunch.ChName = ChannelName.None;
+
+            var channel = session.Channels[bunch.ChIndex];
+            var bunchDataBits = bitReader.ReadBitsToInt(14);
+
+            if (bunch.bPartial)
+            {
+                var requiredBytes = (bunchDataBits + 7) >> 3;
+                if (session.PartialChunkBuffer.Length < requiredBytes)
+                {
+                    session.PartialChunkBuffer = new byte[Math.Max(requiredBytes, session.PartialChunkBuffer.Length * 2)];
+                }
+
+                bitReader.ReadBits(session.PartialChunkBuffer, bunchDataBits);
+                session.PartialChunkReader.FillBufferDirect(session.PartialChunkBuffer, 0, requiredBytes, bunchDataBits);
+                session.PartialChunkReader.EngineNetworkVersion = bitReader.EngineNetworkVersion;
+                session.PartialChunkReader.NetworkVersion = bitReader.NetworkVersion;
+                session.PartialChunkReader.ReplayHeaderFlags = bitReader.ReplayHeaderFlags;
+                session.PartialChunkReader.NetworkReplayVersion = bitReader.NetworkReplayVersion;
+                bunch.Archive = session.PartialChunkReader;
+            }
+            else
+            {
+                bitReader.SetTempEnd(bunchDataBits, FBitArchiveEndIndex.BUNCH);
+                bunch.Archive = bitReader;
+            }
+
+            if (bitReader.IsError)
+            {
+                _logger?.LogWarning("ReceivedPacket: bunch ({bunchDataBits} bits) overflows packet {packetIndex}, aborting packet.", bunchDataBits, session.PacketIndex);
+                break;
+            }
+
+            inBunch = !bunch.bPartial;
+            session.BunchIndex++;
+
+            if (bunch.bHasPackageMapExports)
+            {
+                ReceiveNetGUIDBunch(bunch.Archive, session);
+            }
+
+            if (channel is null)
+            {
+                channel = new UChannel()
+                {
+                    ChannelIndex = bunch.ChIndex,
+                };
+                session.Channels[bunch.ChIndex] = channel;
+            }
+            bunch.Channel = channel;
+
+            if (_useDirectPacketPipeline)
+            {
+                if (!bunch.bPartial && !bunch.bHasMustBeMappedGUIDs && !bunch.bClose)
+                {
+                    if (bunch.bReliable)
+                    {
+                        session.InReliable = bunch.ChSequence;
+                    }
+
+                    ProcessBunchCore(bunch, bitReader, session);
+                }
+                else
+                {
+                    ReceivedNextBunchCore(bunch, session);
+                }
+            }
+            else
+            {
+                ReceivedRawBunch(bunch, session);
+            }
+
+            if (inBunch)
+            {
+                bitReader.RestoreTempEnd(FBitArchiveEndIndex.BUNCH);
+                inBunch = false;
+            }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (inBunch)
+                {
+                    bitReader.RestoreTempEnd(FBitArchiveEndIndex.BUNCH);
+                    inBunch = false;
+                }
+
+                _logger?.LogError(ex, "failed ReceivedRawBunch, index: {BunchIndex}", session.BunchIndex);
             }
         }
 

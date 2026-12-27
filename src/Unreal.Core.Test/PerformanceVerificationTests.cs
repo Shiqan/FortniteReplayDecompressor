@@ -13,6 +13,7 @@ public class PerformanceVerificationTests
     public void RemoveAllPathPrefixes_ZeroAllocationsAndFasterThanLinq()
     {
         const string testPath = "ROOT_Default__FortPlayerPawn_Athena_C";
+        _ = testPath.RemoveAllPathPrefixes();
 
         // Measure optimized allocations
         var allocBefore = GC.GetAllocatedBytesForCurrentThread();

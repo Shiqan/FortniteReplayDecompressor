@@ -352,6 +352,79 @@ public class FortniteReplayReaderServiceCollectionExtensionsTest
         Assert.NotNull(recovered.GameData.GameSessionId);
     }
 
+    [Theory]
+    [InlineData("chapter2season6_10.replay")]
+    [InlineData("chapter5season5.replay")]
+    public async Task ReadReplay_FullMode_PooledAndAsync_MatchFreshSequentialBaseline(string replayFileName)
+    {
+        var replayPath = FindSampleReplayPath(replayFileName);
+        Assert.NotNull(replayPath);
+
+        var baseline = new ReplayReader(logger: null, parseMode: ParseMode.Full).ReadReplay(replayPath!);
+        Assert.NotEmpty(baseline.PlayerData);
+        Assert.Contains(baseline.PlayerData, p => p.Locations.Count > 0);
+
+        var services = new ServiceCollection();
+        services.AddFortniteReplayReader(options => options.ParseMode = ParseMode.Full);
+        using var provider = services.BuildServiceProvider();
+        var reader = provider.GetRequiredService<IFortniteReplayReader>();
+
+        var firstSync = reader.ReadReplay(replayPath!);
+        var secondPooledSync = reader.ReadReplay(replayPath!);
+        var asyncRun = await reader.ReadReplayAsync(replayPath!);
+
+        AssertFullReplayEqual(baseline, firstSync);
+        AssertFullReplayEqual(baseline, secondPooledSync);
+        AssertFullReplayEqual(baseline, asyncRun);
+    }
+
+    private static void AssertFullReplayEqual(FortniteReplay expected, FortniteReplay actual)
+    {
+        Assert.Equal(expected.GameData.GameSessionId, actual.GameData.GameSessionId);
+        Assert.Equal(expected.GameData.TotalTeams, actual.GameData.TotalTeams);
+        Assert.Equal(expected.GameData.WinningTeam, actual.GameData.WinningTeam);
+        Assert.Equal(expected.GameData.MaxPlayers, actual.GameData.MaxPlayers);
+
+        Assert.Equal(expected.MapData.SafeZones.Count, actual.MapData.SafeZones.Count);
+        Assert.Equal(expected.MapData.Llamas.Count, actual.MapData.Llamas.Count);
+        Assert.Equal(expected.MapData.SupplyDrops.Count, actual.MapData.SupplyDrops.Count);
+        Assert.Equal(expected.MapData.RebootVans.Count, actual.MapData.RebootVans.Count);
+
+        var expectedPlayers = expected.PlayerData
+            .OrderBy(p => p.Id)
+            .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+            .Select(p => (
+                p.Id,
+                p.PlayerId,
+                p.PlayerName,
+                p.TeamIndex,
+                p.Placement,
+                p.Kills,
+                LocationCount: p.Locations.Count,
+                FirstLocX: p.Locations.Count > 0 ? p.Locations[0].ReplicatedMovement?.Location?.X : null,
+                LastLocX: p.Locations.Count > 0 ? p.Locations[^1].ReplicatedMovement?.Location?.X : null))
+            .ToArray();
+        var actualPlayers = actual.PlayerData
+            .OrderBy(p => p.Id)
+            .ThenBy(p => p.PlayerId, StringComparer.Ordinal)
+            .Select(p => (
+                p.Id,
+                p.PlayerId,
+                p.PlayerName,
+                p.TeamIndex,
+                p.Placement,
+                p.Kills,
+                LocationCount: p.Locations.Count,
+                FirstLocX: p.Locations.Count > 0 ? p.Locations[0].ReplicatedMovement?.Location?.X : null,
+                LastLocX: p.Locations.Count > 0 ? p.Locations[^1].ReplicatedMovement?.Location?.X : null))
+            .ToArray();
+        Assert.Equal(expectedPlayers, actualPlayers);
+
+        Assert.Equal(expected.TeamData.Count, actual.TeamData.Count);
+        Assert.Equal(expected.KillFeed.Count, actual.KillFeed.Count);
+        Assert.Equal(expected.Eliminations.Count, actual.Eliminations.Count);
+    }
+
     private sealed class NonSeekableForwardStream(
         Stream inner,
         int maxBytesPerRead = int.MaxValue,

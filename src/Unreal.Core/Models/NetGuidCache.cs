@@ -73,6 +73,8 @@ public sealed class NetGuidCache : INetGuidCache
     private readonly Dictionary<string, int> _failedPaths = [];
     private NetFieldExportGroup? _networkGameplayTagNodeIndex;
 
+    internal int ExportGroupMapVersion { get; private set; }
+
     /// <summary>
     /// Clears export group mappings.
     /// </summary>
@@ -81,6 +83,7 @@ public sealed class NetGuidCache : INetGuidCache
         NetFieldExportGroupMap.Clear();
         NetFieldExportGroupIndexToGroup.Clear();
         _netFieldExportGroupFromIndex.Clear();
+        ExportGroupMapVersion++;
     }
 
     /// <summary>
@@ -96,6 +99,7 @@ public sealed class NetGuidCache : INetGuidCache
         NetFieldExportGroupMap[group] = exportGroup;
         NetFieldExportGroupIndexToGroup[exportGroup.PathNameIndex] = group;
         _netFieldExportGroupFromIndex[exportGroup.PathNameIndex] = exportGroup;
+        ExportGroupMapVersion++;
     }
 
     /// <summary>
@@ -144,16 +148,14 @@ public sealed class NetGuidCache : INetGuidCache
     /// </summary>
     /// <param name="netguid"></param>
     /// <returns><see cref="NetFieldExportGroup"/></returns>
-    public NetFieldExportGroup? GetNetFieldExportGroup(uint? netguid)
-    {
-        if (!netguid.HasValue)
-        {
-            return null;
-        }
+    public NetFieldExportGroup? GetNetFieldExportGroup(uint? netguid) =>
+        netguid.HasValue ? GetNetFieldExportGroup(netguid.Value) : null;
 
-        if (!_archTypeToExportGroup.TryGetValue(netguid.Value, out var group))
+    internal NetFieldExportGroup? GetNetFieldExportGroup(uint netguid)
+    {
+        if (!_archTypeToExportGroup.TryGetValue(netguid, out var group))
         {
-            if (!NetGuidToPathName.TryGetValue(netguid.Value, out var path))
+            if (!NetGuidToPathName.TryGetValue(netguid, out var path))
             {
                 return null;
             }
@@ -164,44 +166,42 @@ public sealed class NetGuidCache : INetGuidCache
                 return null;
             }
 
-            if (NetFieldExportGroupMapPathFixed.TryGetValue(netguid.Value, out group))
+            if (NetFieldExportGroupMapPathFixed.TryGetValue(netguid, out group))
             {
-                _archTypeToExportGroup[netguid.Value] = NetFieldExportGroupMapPathFixed[netguid.Value];
+                _archTypeToExportGroup[netguid] = group;
                 return group;
             }
 
             foreach (var groupPathKvp in NetFieldExportGroupMap)
             {
-                var groupPath = groupPathKvp.Key;
-
-                if (!_cleanedPaths.TryGetValue(groupPathKvp.Value.PathNameIndex, out var groupPathFixed))
+                var candidate = groupPathKvp.Value;
+                if (!_cleanedPaths.TryGetValue(candidate.PathNameIndex, out var groupPathFixed))
                 {
-                    groupPathFixed = groupPath.RemoveAllPathPrefixes();
-                    _cleanedPaths[groupPathKvp.Value.PathNameIndex] = groupPathFixed;
+                    groupPathFixed = groupPathKvp.Key.RemoveAllPathPrefixes();
+                    _cleanedPaths[candidate.PathNameIndex] = groupPathFixed;
                 }
 
                 if (path.Contains(groupPathFixed, StringComparison.Ordinal))
                 {
-                    NetFieldExportGroupMapPathFixed[netguid.Value] = NetFieldExportGroupMap[groupPath];
-                    _archTypeToExportGroup[netguid.Value] = NetFieldExportGroupMap[groupPath];
+                    NetFieldExportGroupMapPathFixed[netguid] = candidate;
+                    _archTypeToExportGroup[netguid] = candidate;
 
-                    return NetFieldExportGroupMap[groupPath];
+                    return candidate;
                 }
             }
 
             var cleanedPath = path.CleanPathSuffix();
             foreach (var groupPathKvp in NetFieldExportGroupMap)
             {
-                var groupPath = groupPathKvp.Key;
-
-                if (_cleanedPaths.TryGetValue(groupPathKvp.Value.PathNameIndex, out var groupPathFixed))
+                var candidate = groupPathKvp.Value;
+                if (_cleanedPaths.TryGetValue(candidate.PathNameIndex, out var groupPathFixed))
                 {
                     if (groupPathFixed.Contains(cleanedPath, StringComparison.Ordinal))
                     {
-                        NetFieldExportGroupMapPathFixed[netguid.Value] = NetFieldExportGroupMap[groupPath];
-                        _archTypeToExportGroup[netguid.Value] = NetFieldExportGroupMap[groupPath];
+                        NetFieldExportGroupMapPathFixed[netguid] = candidate;
+                        _archTypeToExportGroup[netguid] = candidate;
 
-                        return NetFieldExportGroupMap[groupPath];
+                        return candidate;
                     }
                 }
             }
@@ -211,6 +211,21 @@ public sealed class NetGuidCache : INetGuidCache
         }
 
         return group;
+    }
+
+    internal bool TryGetClassNetCache(NetFieldExportGroup group, [NotNullWhen(returnValue: true)] out NetFieldExportGroup? netFieldExportGroup, bool useFullName)
+    {
+        var version = ExportGroupMapVersion;
+        if (group.CachedClassNetCacheVersion == version)
+        {
+            netFieldExportGroup = group.CachedClassNetCache;
+            return netFieldExportGroup is not null;
+        }
+
+        TryGetClassNetCache(group.PathName, out netFieldExportGroup, useFullName);
+        group.CachedClassNetCache = netFieldExportGroup;
+        group.CachedClassNetCacheVersion = version;
+        return netFieldExportGroup is not null;
     }
 
     /// <summary>
@@ -271,11 +286,12 @@ public sealed class NetGuidCache : INetGuidCache
     /// <returns>true if netguid was resolved, false otherwise</returns>
     public bool TryGetExternalData(uint? netguid, [NotNullWhen(returnValue: true)] out IExternalData? externalData)
     {
-        externalData = null;
-        if (netguid != null && ExternalData.ContainsKey(netguid.Value))
+        if (netguid != null && ExternalData.Count > 0)
         {
             return ExternalData.Remove(netguid.Value, out externalData);
         }
+
+        externalData = null;
         return false;
     }
 
@@ -296,5 +312,6 @@ public sealed class NetGuidCache : INetGuidCache
         _cleanedPaths.Clear();
         _cleanedClassNetCache.Clear();
         _failedPaths.Clear();
+        ExportGroupMapVersion++;
     }
 }

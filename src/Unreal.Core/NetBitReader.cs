@@ -9,6 +9,9 @@ namespace Unreal.Core;
 /// </summary>
 public sealed class NetBitReader : BitReader
 {
+    private NetworkReplayVersion? _cachedRepVersion;
+    private RotatorQuantization _cachedDefaultRotationQuantization;
+
     public NetBitReader() : base() { }
     public NetBitReader(byte[] input) : base(input) { }
     public NetBitReader(byte[] input, int bitCount) : base(input, bitCount) { }
@@ -32,13 +35,21 @@ public sealed class NetBitReader : BitReader
     public string SerializePropertyString() => ReadFString();
 
 
-    public FRepMovement SerializeDefaultRepMovement() =>
-        SerializeRepMovement(
-            rotationQuantizationLevel: (NetworkReplayVersion != null
-                && (NetworkReplayVersion.Changelist >= 54618515u
-                    || (NetworkReplayVersion.Branch?.Contains("+Release-41.") ?? false)))
+    public FRepMovement SerializeDefaultRepMovement()
+    {
+        var repVersion = NetworkReplayVersion;
+        if (!ReferenceEquals(_cachedRepVersion, repVersion))
+        {
+            _cachedRepVersion = repVersion;
+            _cachedDefaultRotationQuantization = (repVersion != null
+                && (repVersion.Changelist >= 54618515u
+                    || (repVersion.Branch?.Contains("+Release-41.") ?? false)))
                 ? RotatorQuantization.ShortComponents
-                : RotatorQuantization.ByteComponents);
+                : RotatorQuantization.ByteComponents;
+        }
+
+        return SerializeRepMovement(rotationQuantizationLevel: _cachedDefaultRotationQuantization);
+    }
 
     /// <summary>
     /// see https://github.com/EpicGames/UnrealEngine/blob/bf95c2cbc703123e08ab54e3ceccdd47e48d224a/Engine/Source/Runtime/Engine/Classes/Engine/EngineTypes.h#L3074
@@ -49,16 +60,33 @@ public sealed class NetBitReader : BitReader
         RotatorQuantization rotationQuantizationLevel = RotatorQuantization.ByteComponents,
         VectorQuantization velocityQuantizationLevel = VectorQuantization.RoundWholeNumber)
     {
-        var bSimulatedPhysicSleep = ReadBit();
-        var bRepPhysics = ReadBit();
-        var bRepServerFrame = false;
-        var bRepServerHandle = false;
+        bool bSimulatedPhysicSleep;
+        bool bRepPhysics;
+        bool bRepServerFrame = false;
+        bool bRepServerHandle = false;
 
         if (EngineNetworkVersion >= EngineNetworkVersionHistory.HISTORY_REPMOVE_SERVERFRAME_AND_HANDLE
             && EngineNetworkVersion != EngineNetworkVersionHistory.HISTORY_21_AND_VIEWPITCH_ONLY_DO_NOT_USE)
         {
-            bRepServerFrame = ReadBit();
-            bRepServerHandle = ReadBit();
+            if (TryReadFourBitsFast(out var flags4))
+            {
+                bSimulatedPhysicSleep = (flags4 & 1u) != 0;
+                bRepPhysics = (flags4 & 2u) != 0;
+                bRepServerFrame = (flags4 & 4u) != 0;
+                bRepServerHandle = (flags4 & 8u) != 0;
+            }
+            else
+            {
+                bSimulatedPhysicSleep = ReadBit();
+                bRepPhysics = ReadBit();
+                bRepServerFrame = ReadBit();
+                bRepServerHandle = ReadBit();
+            }
+        }
+        else
+        {
+            bSimulatedPhysicSleep = ReadBit();
+            bRepPhysics = ReadBit();
         }
 
         var location = SerializePropertyQuantizedVector(locationQuantizationLevel);
@@ -83,22 +111,20 @@ public sealed class NetBitReader : BitReader
             }
         }
 
-        return new FRepMovement
-        {
-            bSimulatedPhysicSleep = bSimulatedPhysicSleep,
-            bRepPhysics = bRepPhysics,
-            bRepAcceleration = bRepAcceleration,
-            Location = location,
-            Rotation = rotation,
-            LinearVelocity = linearVelocity,
-            AngularVelocity = angularVelocity,
-            Acceleration = acceleration,
-            ServerFrame = serverFrame,
-            ServerPhysicsHandle = serverPhysicsHandle,
-            LocationQuantizationLevel = locationQuantizationLevel,
-            VelocityQuantizationLevel = velocityQuantizationLevel,
-            RotationQuantizationLevel = rotationQuantizationLevel
-        };
+        return FRepMovement.CreateFast(
+            location,
+            rotation,
+            linearVelocity,
+            angularVelocity,
+            acceleration,
+            bSimulatedPhysicSleep,
+            bRepPhysics,
+            bRepAcceleration,
+            serverFrame,
+            serverPhysicsHandle,
+            locationQuantizationLevel,
+            velocityQuantizationLevel,
+            rotationQuantizationLevel);
     }
 
     /// <summary>

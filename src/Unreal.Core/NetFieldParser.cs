@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Unreal.Core.Contracts;
 using Unreal.Core.Models;
@@ -21,6 +22,8 @@ public sealed class NetFieldParser : INetFieldParser
 
     /// <inheritdoc />
     public IReadOnlySet<string> PlayerControllerGroups => _typeRegistry.PlayerControllerGroups;
+
+    internal NetFieldTypeRegistry TypeRegistry => _typeRegistry;
 
     /// <summary>
     /// Initializes a new instance of <see cref="NetFieldParser"/> using an immutable <see cref="INetFieldTypeRegistry"/>.
@@ -96,6 +99,32 @@ public sealed class NetFieldParser : INetFieldParser
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryGetClassNetCachePropertyCached(
+        NetFieldExport export,
+        string group,
+        [NotNullWhen(true)] out NetFieldTypeRegistry.ClassNetCachePropertyInfo? info)
+    {
+        if (ReferenceEquals(export.CachedClassNetRegistry, _typeRegistry))
+        {
+            info = export.CachedClassNetProperty;
+            return info is not null;
+        }
+
+        if (_typeRegistry.ClassNetCacheToNetFieldGroup.TryGetValue(group, out var groupInfo)
+            && groupInfo.Properties.TryGetValue(export.Name, out info))
+        {
+            export.CachedClassNetRegistry = _typeRegistry;
+            export.CachedClassNetProperty = info;
+            return true;
+        }
+
+        export.CachedClassNetRegistry = _typeRegistry;
+        export.CachedClassNetProperty = null;
+        info = null;
+        return false;
+    }
+
     internal bool TryGetClassNetCachePropertyInfo(
         string property,
         string group,
@@ -130,12 +159,81 @@ public sealed class NetFieldParser : INetFieldParser
         }
 
         var netGroupInfo = _typeRegistry.NetFieldGroups[exportGroup.GroupId];
+        var netFieldInfo = ResolveFieldInfo(export, handle, netGroupInfo);
+        if (netFieldInfo is null)
+        {
+            return false;
+        }
+
+        SetType(obj, netFieldInfo, netGroupInfo, exportGroup, netBitReader, singleInstance);
+        return true;
+    }
+
+    internal bool ReadFieldDirect(
+        INetFieldExportGroup obj,
+        NetFieldExport export,
+        uint handle,
+        NetFieldExportGroup exportGroup,
+        NetFieldTypeRegistry.NetFieldGroupInfo netGroupInfo,
+        List<NetFieldTypeRegistry.NetFieldInfo> changedProperties,
+        NetBitReader netBitReader)
+    {
+        var netFieldInfo = ResolveFieldInfo(export, handle, netGroupInfo);
+        if (netFieldInfo is null)
+        {
+            return false;
+        }
+
+        if (netFieldInfo.ReadAndSet is { } readAndSet)
+        {
+            if (readAndSet(obj, netBitReader))
+            {
+                changedProperties.Add(netFieldInfo);
+            }
+
+            return true;
+        }
+
+        SetType(obj, netFieldInfo, netGroupInfo, exportGroup, netBitReader, singleInstance: true);
+        return true;
+    }
+
+    internal void SetTypeDirect(
+        INetFieldExportGroup obj,
+        NetFieldTypeRegistry.NetFieldInfo netFieldInfo,
+        NetFieldTypeRegistry.NetFieldGroupInfo netGroupInfo,
+        NetFieldExportGroup exportGroup,
+        NetBitReader netBitReader) =>
+        SetType(obj, netFieldInfo, netGroupInfo, exportGroup, netBitReader, singleInstance: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal NetFieldTypeRegistry.NetFieldInfo? ResolveFieldInfo(
+        NetFieldExport export,
+        uint handle,
+        NetFieldTypeRegistry.NetFieldGroupInfo netGroupInfo)
+    {
+        if (ReferenceEquals(export.CachedRegistry, _typeRegistry) && export.Handle == handle)
+        {
+            return export.CachedFieldInfo;
+        }
+
+        if (export.PropertyId == -2)
+        {
+            return null;
+        }
+
         NetFieldTypeRegistry.NetFieldInfo? netFieldInfo;
         if (netGroupInfo.UsesHandles)
         {
             if (!netGroupInfo.Handles.TryGetValue(handle, out netFieldInfo))
             {
-                return false;
+                if (export.Handle == handle)
+                {
+                    export.CachedRegistry = _typeRegistry;
+                    export.CachedFieldInfo = null;
+                }
+
+                return null;
             }
         }
         else
@@ -146,7 +244,9 @@ public sealed class NetFieldParser : INetFieldParser
                 if (export.Name is null || !netGroupInfo.Properties.TryGetIndex(export.Name, out propertyIndex))
                 {
                     export.PropertyId = -2;
-                    return false;
+                    export.CachedRegistry = _typeRegistry;
+                    export.CachedFieldInfo = null;
+                    return null;
                 }
 
                 export.PropertyId = propertyIndex;
@@ -155,7 +255,47 @@ public sealed class NetFieldParser : INetFieldParser
             netFieldInfo = netGroupInfo.Properties[propertyIndex];
         }
 
-        SetType(obj, netFieldInfo, netGroupInfo, exportGroup, netBitReader, singleInstance);
+        if (export.Handle == handle)
+        {
+            export.CachedRegistry = _typeRegistry;
+            export.CachedFieldInfo = netFieldInfo;
+        }
+
+        return netFieldInfo;
+    }
+
+    internal bool TryCreateType(
+        NetFieldExportGroup group,
+        [NotNullWhen(true)] out INetFieldExportGroup? exportGroup,
+        [NotNullWhen(true)] out NetFieldTypeRegistry.NetFieldGroupInfo? groupInfo,
+        [NotNullWhen(true)] out List<NetFieldTypeRegistry.NetFieldInfo>? changedProperties)
+    {
+        if (group.GroupId == -2)
+        {
+            exportGroup = null;
+            groupInfo = null;
+            changedProperties = null;
+            return false;
+        }
+
+        if (group.GroupId == -1)
+        {
+            if (!TryGetGroup(group.PathName, out var resolvedGroup))
+            {
+                group.GroupId = -2;
+                exportGroup = null;
+                groupInfo = null;
+                changedProperties = null;
+                return false;
+            }
+
+            group.GroupId = resolvedGroup.GroupIndex;
+        }
+
+        groupInfo = _typeRegistry.NetFieldGroups[group.GroupId];
+        var cachedEntry = _objects[groupInfo.TypeId];
+        exportGroup = ResetCachedEntry(cachedEntry);
+        changedProperties = cachedEntry.ChangedProperties;
         return true;
     }
 
@@ -210,13 +350,41 @@ public sealed class NetFieldParser : INetFieldParser
     private static INetFieldExportGroup ResetCachedEntry(SingleInstanceExport cachedEntry)
     {
         var changed = cachedEntry.ChangedProperties;
-        for (var i = 0; i < changed.Count; i++)
+        var count = changed.Count;
+        if (count > 0)
         {
-            var fieldInfo = changed[i];
-            fieldInfo.SetMethod(cachedEntry.Instance, fieldInfo.DefaultValue);
+            var instance = cachedEntry.Instance;
+            if (count == 1)
+            {
+                var fieldInfo = changed[0];
+                if (fieldInfo.ResetAction is { } resetAction)
+                {
+                    resetAction(instance);
+                }
+                else
+                {
+                    fieldInfo.SetMethod(instance, fieldInfo.DefaultValue);
+                }
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var fieldInfo = changed[i];
+                    if (fieldInfo.ResetAction is { } resetAction)
+                    {
+                        resetAction(instance);
+                    }
+                    else
+                    {
+                        fieldInfo.SetMethod(instance, fieldInfo.DefaultValue);
+                    }
+                }
+            }
+
+            changed.Clear();
         }
 
-        changed.Clear();
         return cachedEntry.Instance;
     }
 

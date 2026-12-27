@@ -691,11 +691,26 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
         sb.AppendLine("    [global::System.Runtime.CompilerServices.ModuleInitializer]");
         sb.AppendLine("    internal static void Initialize()");
         sb.AppendLine("    {");
-        sb.AppendLine("        global::Unreal.Core.GeneratedNetFieldMetadataRegistry.Register(");
-        sb.AppendLine("        [");
-
-        foreach (var type in types)
+        const int chunkSize = 25;
+        var chunkCount = (types.Count + chunkSize - 1) / chunkSize;
+        for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
         {
+            sb.Append("        RegisterChunk_").Append(chunkIndex).AppendLine("();");
+        }
+        sb.AppendLine("    }");
+
+        for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+        {
+            sb.AppendLine();
+            sb.Append("    private static void RegisterChunk_").Append(chunkIndex).AppendLine("()");
+            sb.AppendLine("    {");
+            sb.AppendLine("        global::Unreal.Core.GeneratedNetFieldMetadataRegistry.Register(");
+            sb.AppendLine("        [");
+
+            var end = Math.Min(types.Count, (chunkIndex + 1) * chunkSize);
+            for (var typeIdx = chunkIndex * chunkSize; typeIdx < end; typeIdx++)
+            {
+                var type = types[typeIdx];
             sb.AppendLine("            new global::Unreal.Core.GeneratedNetFieldTypeMetadata(");
             sb.Append("                type: typeof(").Append(type.TypeName).AppendLine("),");
             sb.Append("                exportFactory: ").Append(type.CanEmitExportFactory ? $"static () => new {type.TypeName}()" : "null").AppendLine(",");
@@ -796,6 +811,43 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
                     {
                         sb.Append("null");
                     }
+                    sb.AppendLine(",");
+
+                    sb.Append("                        resetAction: ");
+                    if (prop.CanSetDirectly)
+                    {
+                        switch (prop.DefaultKind)
+                        {
+                            case DefaultValueKind.EnumMaxInt:
+                                sb.Append("static target => ((")
+                                  .Append(type.TypeName)
+                                  .Append(")target).")
+                                  .Append(prop.PropertyName)
+                                  .Append(" = (")
+                                  .Append(prop.PropertyTypeNullableName)
+                                  .Append(")")
+                                  .Append(prop.EnumMaxDefault.ToString(CultureInfo.InvariantCulture));
+                                break;
+                            case DefaultValueKind.DefaultStruct:
+                                sb.Append("static target => ((")
+                                  .Append(type.TypeName)
+                                  .Append(")target).")
+                                  .Append(prop.PropertyName)
+                                  .Append(" = default");
+                                break;
+                            default:
+                                sb.Append("static target => ((")
+                                  .Append(type.TypeName)
+                                  .Append(")target).")
+                                  .Append(prop.PropertyName)
+                                  .Append(" = null");
+                                break;
+                        }
+                    }
+                    else
+                    {
+                        sb.Append("null");
+                    }
                     sb.AppendLine("),");
                 }
                 sb.AppendLine("                ],");
@@ -822,10 +874,11 @@ public sealed class NetFieldMetadataGenerator : IIncrementalGenerator
                 }
                 sb.AppendLine("                ]),");
             }
-        }
+            }
 
-        sb.AppendLine("        ]);");
-        sb.AppendLine("    }");
+            sb.AppendLine("        ]);");
+            sb.AppendLine("    }");
+        }
         sb.AppendLine("}");
 
         return sb.ToString();

@@ -17,5 +17,9 @@ public sealed class NetFieldExportGroup
     /// </summary>
     internal int GroupId { get; set; } = -1;
 
+    internal NetFieldExportGroup? CachedClassNetCache;
+    internal int CachedClassNetCacheVersion = -1;
+    internal sbyte CachedWillReadClassNetCache = -1;
+
     public bool IsValidIndex(uint handle) => handle < NetFieldExportsLength;
 }

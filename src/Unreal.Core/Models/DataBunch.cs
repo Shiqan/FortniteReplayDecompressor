@@ -15,28 +15,36 @@ public sealed class DataBunch
     public DataBunch(DataBunch InBunch)
     {
         Archive = InBunch.Archive;
-        PacketId = InBunch.PacketId;
-        ChIndex = InBunch.ChIndex;
+        CopyFrom(InBunch);
+    }
+
+    internal void CopyFrom(DataBunch inBunch)
+    {
+        Archive = inBunch.Archive;
+        Channel = inBunch.Channel;
+        PacketId = inBunch.PacketId;
+        ChIndex = inBunch.ChIndex;
 #pragma warning disable CS0618 // Internal back-compat copy of deprecated field
-        ChType = InBunch.ChType;
+        ChType = inBunch.ChType;
 #pragma warning restore CS0618
-        ChName = InBunch.ChName;
-        ChSequence = InBunch.ChSequence;
-        bOpen = InBunch.bOpen;
-        bClose = InBunch.bClose;
-        bDormant = InBunch.bDormant;
-        bIsReplicationPaused = InBunch.bIsReplicationPaused;
-        bReliable = InBunch.bReliable;
-        bPartial = InBunch.bPartial;
-        bPartialInitial = InBunch.bPartialInitial;
-        bPartialFinal = InBunch.bPartialFinal;
-        bHasPackageMapExports = InBunch.bHasPackageMapExports;
-        bHasMustBeMappedGUIDs = InBunch.bHasMustBeMappedGUIDs;
-        bIgnoreRPCs = InBunch.bIgnoreRPCs;
-        CloseReason = InBunch.CloseReason;
+        ChName = inBunch.ChName;
+        ChSequence = inBunch.ChSequence;
+        bOpen = inBunch.bOpen;
+        bClose = inBunch.bClose;
+        bDormant = inBunch.bDormant;
+        bIsReplicationPaused = inBunch.bIsReplicationPaused;
+        bReliable = inBunch.bReliable;
+        bPartial = inBunch.bPartial;
+        bPartialInitial = inBunch.bPartialInitial;
+        bPartialFinal = inBunch.bPartialFinal;
+        bHasPackageMapExports = inBunch.bHasPackageMapExports;
+        bHasMustBeMappedGUIDs = inBunch.bHasMustBeMappedGUIDs;
+        bIgnoreRPCs = inBunch.bIgnoreRPCs;
+        CloseReason = inBunch.CloseReason;
     }
 
     public FBitArchive Archive { get; set; }
+    internal UChannel? Channel { get; set; }
     public int PacketId { get; set; }
     public uint ChIndex { get; set; }
 

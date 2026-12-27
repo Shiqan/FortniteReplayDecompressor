@@ -116,7 +116,8 @@ public sealed class GeneratedNetFieldPropertyMetadata(
     Type? arrayElementType,
     object? defaultValue,
     Action<INetFieldExportGroup, object?>? setter,
-    Func<INetFieldExportGroup, NetBitReader, bool>? readAndSet = null)
+    Func<INetFieldExportGroup, NetBitReader, bool>? readAndSet = null,
+    Action<INetFieldExportGroup>? resetAction = null)
 {
     public string PropertyName { get; } = propertyName;
     public Type PropertyType { get; } = propertyType;
@@ -133,6 +134,7 @@ public sealed class GeneratedNetFieldPropertyMetadata(
     public object? DefaultValue { get; } = defaultValue;
     public Action<INetFieldExportGroup, object?>? Setter { get; } = setter;
     public Func<INetFieldExportGroup, NetBitReader, bool>? ReadAndSet { get; } = readAndSet;
+    public Action<INetFieldExportGroup>? ResetAction { get; } = resetAction;
 }
 
 /// <summary>

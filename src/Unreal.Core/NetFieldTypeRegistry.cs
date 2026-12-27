@@ -368,7 +368,8 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
                 defaultValue: prop.DefaultValue,
                 generatedSetter: prop.Setter,
                 onDynamicSetterCreated: prop.Setter is null ? () => RuntimeDynamicSetterCount++ : null,
-                readAndSet: prop.ReadAndSet);
+                readAndSet: prop.ReadAndSet,
+                resetAction: prop.ResetAction);
 
             if (!prop.IsHandle)
             {
@@ -548,7 +549,8 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         object? defaultValue,
         Action<INetFieldExportGroup, object?>? generatedSetter,
         Action? onDynamicSetterCreated,
-        Func<INetFieldExportGroup, NetBitReader, bool>? readAndSet = null)
+        Func<INetFieldExportGroup, NetBitReader, bool>? readAndSet = null,
+        Action<INetFieldExportGroup>? resetAction = null)
     {
         private readonly Type _declaringType = declaringType;
         private readonly string _propertyName = propertyName;
@@ -566,6 +568,7 @@ public sealed class NetFieldTypeRegistry : INetFieldTypeRegistry
         public object? DefaultValue { get; } = defaultValue;
         public bool UsesGeneratedSetter { get; } = generatedSetter is not null;
         public Func<INetFieldExportGroup, NetBitReader, bool>? ReadAndSet { get; } = readAndSet;
+        public Action<INetFieldExportGroup>? ResetAction { get; } = resetAction;
         public Action<INetFieldExportGroup, object?> SetMethod =>
             Volatile.Read(ref _setter) ?? InitializeSetter();
 

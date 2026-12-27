@@ -18,4 +18,9 @@ public sealed class NetFieldExport
     /// -2 if index cannot be found.
     /// </summary>
     internal int PropertyId { get; set; } = -1;
+
+    internal NetFieldTypeRegistry? CachedRegistry;
+    internal NetFieldTypeRegistry.NetFieldInfo? CachedFieldInfo;
+    internal NetFieldTypeRegistry? CachedClassNetRegistry;
+    internal NetFieldTypeRegistry.ClassNetCachePropertyInfo? CachedClassNetProperty;
 }

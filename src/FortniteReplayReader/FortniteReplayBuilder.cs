@@ -19,6 +19,7 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
     private readonly Dictionary<uint, uint> _actorToChannel = new();
     private readonly Dictionary<uint, uint> _channelToActor = new();
     private readonly Dictionary<uint, uint> _pawnChannelToStateChannel = new();
+    private readonly Dictionary<uint, PlayerData> _pawnToPlayer = new();
 
     /// <summary>
     /// Sometimes we receive a PlayerPawn but we havent received the PlayerState yet, so we dont want to processes these yet.
@@ -47,6 +48,7 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
         _actorToChannel.Clear();
         _channelToActor.Clear();
         _pawnChannelToStateChannel.Clear();
+        _pawnToPlayer.Clear();
         _queuedPlayerPawns.Clear();
         _onlySpectatingPlayers.Clear();
         _players.Clear();
@@ -101,15 +103,7 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
     }
 
     private bool TryGetPlayerDataFromPawn(uint pawn, [NotNullWhen(true)] out PlayerData? playerData)
-    {
-        if (_pawnChannelToStateChannel.TryGetValue(pawn, out var stateChannel))
-        {
-            return _players.TryGetValue(stateChannel, out playerData);
-        }
-
-        playerData = null;
-        return false;
-    }
+        => _pawnToPlayer.TryGetValue(pawn, out playerData);
 
     private void HandleQueuedPlayerPawns(uint stateChannelIndex)
     {
@@ -337,6 +331,7 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
                 && _players.TryGetValue(stateChannelIndex, out playerState))
             {
                 _pawnChannelToStateChannel[channelIndex] = stateChannelIndex;
+                _pawnToPlayer[channelIndex] = playerState;
             }
             else if (_actorToChannel.TryGetValue(actorId, out stateChannelIndex)
                 && _onlySpectatingPlayers.Contains(stateChannelIndex))
@@ -360,19 +355,19 @@ internal sealed class FortniteReplayBuilder : IFortniteReplayBuilder
             return;
         }
 
-        playerState.Cosmetics.Character ??= pawn.Character?.Name;
-        playerState.Cosmetics.BannerColorId ??= pawn.BannerColorId;
-        playerState.Cosmetics.BannerIconId ??= pawn.BannerIconId;
-        playerState.Cosmetics.IsDefaultCharacter ??= pawn.bIsDefaultCharacter;
-        playerState.Cosmetics.Backpack ??= pawn.Backpack?.Name;
-        playerState.Cosmetics.PetSkin ??= pawn.PetSkin?.Name;
-        playerState.Cosmetics.Glider ??= pawn.Glider?.Name;
-        playerState.Cosmetics.LoadingScreen ??= pawn.LoadingScreen?.Name;
-        playerState.Cosmetics.MusicPack ??= pawn.MusicPack?.Name;
-        playerState.Cosmetics.Pickaxe ??= pawn.Pickaxe?.Name;
-        playerState.Cosmetics.SkyDiveContrail ??= pawn.SkyDiveContrail?.Name;
-        playerState.Cosmetics.Dances ??= pawn.Dances?.Select(i => i.Name);
-        playerState.Cosmetics.ItemWraps ??= pawn.ItemWraps?.Select(i => i.Name);
+        if (pawn.Character is not null) playerState.Cosmetics.Character ??= pawn.Character.Name;
+        if (pawn.BannerColorId is not null) playerState.Cosmetics.BannerColorId ??= pawn.BannerColorId;
+        if (pawn.BannerIconId is not null) playerState.Cosmetics.BannerIconId ??= pawn.BannerIconId;
+        if (pawn.bIsDefaultCharacter is not null) playerState.Cosmetics.IsDefaultCharacter ??= pawn.bIsDefaultCharacter;
+        if (pawn.Backpack is not null) playerState.Cosmetics.Backpack ??= pawn.Backpack.Name;
+        if (pawn.PetSkin is not null) playerState.Cosmetics.PetSkin ??= pawn.PetSkin.Name;
+        if (pawn.Glider is not null) playerState.Cosmetics.Glider ??= pawn.Glider.Name;
+        if (pawn.LoadingScreen is not null) playerState.Cosmetics.LoadingScreen ??= pawn.LoadingScreen.Name;
+        if (pawn.MusicPack is not null) playerState.Cosmetics.MusicPack ??= pawn.MusicPack.Name;
+        if (pawn.Pickaxe is not null) playerState.Cosmetics.Pickaxe ??= pawn.Pickaxe.Name;
+        if (pawn.SkyDiveContrail is not null) playerState.Cosmetics.SkyDiveContrail ??= pawn.SkyDiveContrail.Name;
+        if (pawn.Dances is not null) playerState.Cosmetics.Dances ??= pawn.Dances.Select(i => i.Name);
+        if (pawn.ItemWraps is not null) playerState.Cosmetics.ItemWraps ??= pawn.ItemWraps.Select(i => i.Name);
 
         if (pawn.CurrentWeapon != null)
         {

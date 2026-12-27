@@ -29,4 +29,8 @@ public sealed class UChannel
     public Actor? Actor { get; set; }
     public uint? ArchetypeId => Actor?.Archetype?.Value;
     public uint? ActorId => Actor?.ActorNetGUID.Value;
+
+    internal NetFieldExportGroup? CachedActorExportGroup;
+    internal uint CachedActorExportGroupKey;
+    internal int CachedActorExportGroupVersion = -1;
 }

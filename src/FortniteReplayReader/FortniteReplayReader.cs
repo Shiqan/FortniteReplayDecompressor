@@ -171,8 +171,6 @@ public sealed partial class ReplayReader : Unreal.Core.ReplayReader<FortniteRepl
         return (major, minor);
     }
 
-    protected override bool CanPrefetchReplayDataChunks => true;
-
     protected override ReplayParseSession CreateParseSession()
     {
         var (guidCache, fieldParser) = CreateSessionServices();

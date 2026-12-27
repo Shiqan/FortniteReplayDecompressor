@@ -18,9 +18,9 @@ namespace BenchmarkReader;
  * | Optimized_MinimalModeStream       | 138.5 ms |  0.23 ms |  0.62 |  500.0000 |  250.0000 |         - |     11 MB |        0.16 |
  *
  * End-to-end PerfHarness summary (chapter2season6_10.replay Full, 15 warm runs):
- *   WarmSyncFull : mean 235.41 ms (median 237.25 ms, min 188.40 ms) | 52.16 MB (vs baseline 395.10 ms | 84.54 MB)
- *   WarmAsyncFull: mean 242.55 ms (median 243.87 ms) | 52.45 MB
- *   WarmSyncMin  : mean  33.05 ms (median  31.54 ms) |  4.99 MB (season11.replay Minimal)
+ *   WarmSyncFull : mean 232.93 ms (median 234.44 ms, min 193.65 ms) | 52.16 MB (vs baseline 395.10 ms | 84.54 MB)
+ *   WarmAsyncFull: mean 242.16 ms (median 239.83 ms) | 52.66 MB
+ *   WarmSyncMin  : mean  32.49 ms (median  30.70 ms) |  4.99 MB (season11.replay Minimal)
  */
 [MemoryDiagnoser]
 [Config(typeof(BenchmarkConfig))]

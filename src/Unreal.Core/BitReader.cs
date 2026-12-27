@@ -363,22 +363,19 @@ public class BitReader : FBitArchive
     public override bool ReadBit()
     {
         var pos = _pos;
-        if (pos >= _lastBit || IsError)
+        if (((uint)pos >= (uint)_lastBit) | IsError)
         {
             IsError = true;
             return false;
         }
 
         _pos = pos + 1;
-        var bit = pos & 7;
-        var byteIdx = pos >> 3;
-
         if (_byteArray is { } arr)
         {
-            return (Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(arr), _byteOffset + byteIdx) & (1 << bit)) != 0;
+            return ((Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(arr), _byteOffset + (pos >> 3)) >> (pos & 7)) & 1) != 0;
         }
 
-        return (_buffer.Span[byteIdx] & (1 << bit)) != 0;
+        return ((_buffer.Span[pos >> 3] >> (pos & 7)) & 1) != 0;
     }
 
     public override T[] ReadArray<T>(Func<T> func1)
@@ -921,13 +918,20 @@ public class BitReader : FBitArchive
 
         var pos = _pos;
         var curByte = pos >> 3;
-        if ((maxValue & (maxValue - 1)) == 0 && _byteArray is { } arr && !IsError && curByte + 8 <= _byteLen)
+        if (_byteArray is { } arr && !IsError && curByte + 8 <= _byteLen)
         {
-            var bits = BitOperations.TrailingZeroCount((uint)maxValue);
-            if (pos + bits <= _lastBit)
+            var raw = (uint)(ReadUInt64LE(arr, _byteOffset + curByte) >> (pos & 7));
+            var uMax = (uint)maxValue;
+            var lowBits = BitOperations.Log2(uMax);
+            var topBit = 1U << lowBits;
+            var val = raw & (topBit - 1U);
+            var needExtra = val + topBit < uMax;
+            var extraFlag = Unsafe.As<bool, byte>(ref needExtra);
+            var bitsRead = lowBits + extraFlag;
+            if (pos + bitsRead <= _lastBit)
             {
-                _pos = pos + bits;
-                return (uint)(ReadUInt64LE(arr, _byteOffset + curByte) >> (pos & 7)) & (uint)(maxValue - 1);
+                _pos = pos + bitsRead;
+                return val | ((raw & topBit) & (uint)-extraFlag);
             }
         }
 
@@ -937,30 +941,6 @@ public class BitReader : FBitArchive
     [MethodImpl(MethodImplOptions.NoInlining)]
     private uint ReadSerializedIntSlow(int maxValue)
     {
-        var pos = _pos;
-        var curByte = pos >> 3;
-        if (_byteArray is { } arr && !IsError && curByte + 8 <= _byteLen)
-        {
-            var raw = ReadUInt64LE(arr, _byteOffset + curByte) >> (pos & 7);
-            uint fastVal = 0;
-            var bitsRead = 0;
-            long limit = maxValue;
-            for (uint mask = 1; fastVal + mask < limit; mask <<= 1)
-            {
-                if ((raw & mask) != 0)
-                {
-                    fastVal |= mask;
-                }
-                bitsRead++;
-            }
-
-            if (pos + bitsRead <= _lastBit)
-            {
-                _pos = pos + bitsRead;
-                return fastVal;
-            }
-        }
-
         uint value = 0;
         for (uint mask = 1; (value + mask) < maxValue; mask *= 2)
         {
@@ -1095,24 +1075,46 @@ public class BitReader : FBitArchive
         var pos = _pos;
         var curByte = pos >> 3;
         var bitsLeft = _lastBit - pos;
-        if (_byteArray is { } arr && curByte + 8 <= _byteLen && bitsLeft >= 8)
+        if (_byteArray is { } arr && (uint)bitsLeft >= 8u)
         {
-            var raw = ReadUInt64LE(arr, _byteOffset + curByte) >> (pos & 7);
-            uint b0 = (byte)raw;
-            if ((b0 & 1) == 0)
+            if (curByte + 8 <= _byteLen)
             {
-                _pos = pos + 8;
-                return b0 >> 1;
+                var raw = ReadUInt64LE(arr, _byteOffset + curByte) >> (pos & 7);
+                uint b0 = (byte)raw;
+                if ((b0 & 1) == 0)
+                {
+                    _pos = pos + 8;
+                    return b0 >> 1;
+                }
+
+                return ReadIntPackedMultiByte(pos, bitsLeft, raw, b0 >> 1);
             }
 
-            return ReadIntPackedMultiByte(arr, pos, curByte, bitsLeft, raw, b0 >> 1);
+            if (curByte + 2 <= _byteLen)
+            {
+                var b0 = (byte)(ReadUInt16LE(arr, _byteOffset + curByte) >> (pos & 7));
+                if ((b0 & 1) == 0)
+                {
+                    _pos = pos + 8;
+                    return (uint)b0 >> 1;
+                }
+            }
+            else if ((pos & 7) == 0 && curByte < _byteLen)
+            {
+                var b0 = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(arr), _byteOffset + curByte);
+                if ((b0 & 1) == 0)
+                {
+                    _pos = pos + 8;
+                    return (uint)b0 >> 1;
+                }
+            }
         }
 
         return ReadIntPackedSlow();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private uint ReadIntPackedMultiByte(byte[] arr, int pos, int curByte, int bitsLeft, ulong raw, uint fastVal)
+    private uint ReadIntPackedMultiByte(int pos, int bitsLeft, ulong raw, uint fastVal)
     {
         if (bitsLeft >= 16)
         {
@@ -1360,6 +1362,12 @@ public class BitReader : FBitArchive
             }
         }
 
+        return ReadQuantizedVectorSlow(scaleFactor);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private FVector ReadQuantizedVectorSlow(int scaleFactor)
+    {
         var componentBitCountAndExtraInfo = ReadSerializedInt(1 << 7);
         var componentBitCount = (int)(componentBitCountAndExtraInfo & 63U);
         var extraInfo = componentBitCountAndExtraInfo >> 6;
@@ -1456,6 +1464,12 @@ public class BitReader : FBitArchive
                 return FRotator.Zero;
             }
 
+            if ((raw & 0x403UL) == 2UL && pos + 11 <= _lastBit)
+            {
+                _pos = pos + 11;
+                return FRotator.FromInts(0, ((byte)(raw >> 2)) * 360 / 256, 0);
+            }
+
             var pitch = 0;
             var yaw = 0;
             var roll = 0;
@@ -1501,6 +1515,7 @@ public class BitReader : FBitArchive
         return ReadRotationSlow();
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private FRotator ReadRotationSlow()
     {
         float pitch = 0;
@@ -1541,6 +1556,13 @@ public class BitReader : FBitArchive
             {
                 _pos = pos + 3;
                 return FRotator.Zero;
+            }
+
+            // Fast path for level-horizon pawn rotation: Pitch=0 (bit 0), Yaw=1 (bit 1), Yaw (bits 2..17), Roll=0 (bit 18)
+            if ((raw & 0x40003UL) == 2UL && pos + 19 <= _lastBit)
+            {
+                _pos = pos + 19;
+                return FRotator.FromInts(0, ((ushort)(raw >> 2)) * 360 / 65536, 0);
             }
 
             var pitch = 0;

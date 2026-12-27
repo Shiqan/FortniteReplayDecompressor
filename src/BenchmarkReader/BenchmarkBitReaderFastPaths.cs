@@ -13,18 +13,20 @@ namespace BenchmarkReader;
  *
  * | Method                                              | Categories                 | Mean        | Ratio | Gen0   | Allocated | Alloc Ratio |
  * |---------------------------------------------------- |--------------------------- |------------:|------:|-------:|----------:|------------:|
- * | Baseline_ReadFString_UnbackedFallback               | FString                    | 10,386.1 ns |  1.00 | 1.7090 |   28672 B |        1.00 |
- * | Optimized_ReadFString_ZeroAllocBufferPath           | FString                    |  9,076.5 ns |  0.87 | 1.7090 |   28672 B |        1.00 |
- * | Baseline_ReadIntPacked_SpanFallback                 | IntPacked                  |  2,461.5 ns |  1.00 |      - |         - |          NA |
- * | Optimized_ReadIntPacked_ArrayFastPath               | IntPacked                  |    644.1 ns |  0.26 |      - |         - |          NA |
- * | Baseline_ReadQuantizedLwcVector_SpanFallback        | QuantizedVectorLWC         | 21,358.5 ns |  1.00 | 1.4648 |   24576 B |        1.00 |
- * | Optimized_ReadQuantizedLwcVector_TwoLoadFastPath    | QuantizedVectorLWC         |  6,382.5 ns |  0.30 | 1.4648 |   24576 B |        1.00 |
- * | Baseline_ReadQuantizedSmallVector_SpanFallback      | QuantizedVectorSmallCached | 21,342.6 ns |  1.00 | 1.4648 |   24576 B |        1.00 |
- * | Optimized_ReadQuantizedSmallVector_RegisterAndCache | QuantizedVectorSmallCached |  3,607.6 ns |  0.17 |      - |         - |        0.00 |
- * | Baseline_ReadRotationShort_AllocatingEveryRead      | RotationShort              |  4,454.6 ns |  1.00 | 0.9766 |   16384 B |        1.00 |
- * | Optimized_ReadRotationShort_CachedTable             | RotationShort              |  1,721.7 ns |  0.39 |      - |         - |        0.00 |
- * | Baseline_ReadSerializedInt_BitLoop                  | SerializedIntPow2          |  8,984.7 ns |  1.00 |      - |         - |          NA |
- * | Optimized_ReadSerializedInt_Pow2Mask                | SerializedIntPow2          |    546.6 ns |  0.06 |      - |         - |          NA |
+ * | Baseline_ReadFString_UnbackedFallback               | FString                    | 10,239.6 ns |  1.00 | 1.7090 |   28672 B |        1.00 |
+ * | Optimized_ReadFString_ZeroAllocBufferPath           | FString                    |  9,226.7 ns |  0.90 | 1.7090 |   28672 B |        1.00 |
+ * | Baseline_ReadIntPacked_SpanFallback                 | IntPacked                  |  2,461.7 ns |  1.00 |      - |         - |          NA |
+ * | Optimized_ReadIntPacked_ArrayFastPath               | IntPacked                  |    649.7 ns |  0.26 |      - |         - |          NA |
+ * | Baseline_ReadQuantizedLwcVector_SpanFallback        | QuantizedVectorLWC         | 21,415.9 ns |  1.00 | 1.4648 |   24576 B |        1.00 |
+ * | Optimized_ReadQuantizedLwcVector_TwoLoadFastPath    | QuantizedVectorLWC         |  4,173.8 ns |  0.19 | 1.4648 |   24576 B |        1.00 |
+ * | Baseline_ReadQuantizedSmallVector_SpanFallback      | QuantizedVectorSmallCached | 21,172.9 ns |  1.00 | 1.4648 |   24576 B |        1.00 |
+ * | Optimized_ReadQuantizedSmallVector_RegisterAndCache | QuantizedVectorSmallCached |  2,432.6 ns |  0.11 |      - |         - |        0.00 |
+ * | Baseline_ReadRotationShort_AllocatingEveryRead      | RotationShort              |  4,333.7 ns |  1.00 | 0.9766 |   16384 B |        1.00 |
+ * | Optimized_ReadRotationShort_CachedTable             | RotationShort              |  1,591.8 ns |  0.37 |      - |         - |        0.00 |
+ * | Baseline_ReadSerializedIntNonPow2_BitLoop           | SerializedIntNonPow2       |  4,599.7 ns |  1.00 |      - |         - |          NA |
+ * | Optimized_ReadSerializedIntNonPow2_BranchlessO1     | SerializedIntNonPow2       |  1,759.9 ns |  0.38 |      - |         - |          NA |
+ * | Baseline_ReadSerializedInt_BitLoop                  | SerializedIntPow2          |  9,029.4 ns |  1.00 |      - |         - |          NA |
+ * | Optimized_ReadSerializedInt_Pow2Mask                | SerializedIntPow2          |    647.4 ns |  0.07 |      - |         - |          NA |
  */
 [MemoryDiagnoser]
 [Config(typeof(BenchmarkConfig))]
@@ -123,6 +125,42 @@ public class BenchmarkBitReaderFastPaths
         _pow2Reader.Seek(0);
         uint sum = 0;
         const int maxValue = 1 << 14;
+        for (var i = 0; i < BatchSize; i++)
+        {
+            sum += _pow2Reader.ReadSerializedInt(maxValue);
+        }
+        return sum;
+    }
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("SerializedIntNonPow2")]
+    public uint Baseline_ReadSerializedIntNonPow2_BitLoop()
+    {
+        _pow2Reader.Seek(0);
+        uint sum = 0;
+        const int maxValue = 45;
+        for (var i = 0; i < BatchSize; i++)
+        {
+            uint value = 0;
+            for (uint mask = 1; (value + mask) < maxValue; mask <<= 1)
+            {
+                if (_pow2Reader.ReadBit())
+                {
+                    value |= mask;
+                }
+            }
+            sum += value;
+        }
+        return sum;
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("SerializedIntNonPow2")]
+    public uint Optimized_ReadSerializedIntNonPow2_BranchlessO1()
+    {
+        _pow2Reader.Seek(0);
+        uint sum = 0;
+        const int maxValue = 45;
         for (var i = 0; i < BatchSize; i++)
         {
             sum += _pow2Reader.ReadSerializedInt(maxValue);
